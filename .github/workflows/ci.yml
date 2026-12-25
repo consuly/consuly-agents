@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.2"
+          enable-cache: false
+      - run: uv sync --locked
+        working-directory: backend
+      - run: make check-backend
+      - run: make test-backend
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.2"
+          enable-cache: false
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: make check-frontend
+      - run: make test-frontend
+      - name: The API client is up to date
+        run: |
+          make generate
+          git diff --exit-code -- frontend/openapi.json frontend/src/lib/schema.d.ts
+
+  image:
+    name: Image and browser test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # GitHub's runners include Chrome.
+      PLAYWRIGHT_CHANNEL: chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: Create throwaway passwords
+        run: |
+          for name in POSTGRES_ADMIN_PASSWORD CONSULY_OWNER_PASSWORD CONSULY_APP_PASSWORD; do
+            echo "$name=$(openssl rand -hex 24)"
+          done > .env
+      - run: make up
+      - run: pnpm --dir frontend install --frozen-lockfile
+      - run: make e2e
+      - if: failure()
+        run: docker compose logs

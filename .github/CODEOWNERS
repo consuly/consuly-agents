@@ -1,0 +1,13 @@
+# Review by an owner becomes mandatory with a second maintainer (GOVERNANCE.md).
+* @philcelavi
+
+# Security-sensitive: keep these listed separately when owners are added.
+/.github/ @philcelavi
+/deploy/ @philcelavi
+/Containerfile @philcelavi
+/compose.yaml @philcelavi
+/backend/src/consuly/domain/ @philcelavi
+/backend/src/consuly/adapters/db/ @philcelavi
+/backend/src/consuly/adapters/llm/ @philcelavi
+/backend/uv.lock @philcelavi
+/frontend/pnpm-lock.yaml @philcelavi

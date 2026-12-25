@@ -1,0 +1,28 @@
+name: PR rules
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Title and sign-off
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Values from the PR go through the environment, never straight into a script.
+      - run: ./scripts/check-title.sh "$TITLE"
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+      - if: github.event.pull_request.user.login != 'dependabot[bot]'
+        run: ./scripts/check-signoff.sh "$BASE..$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}

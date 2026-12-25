@@ -1,0 +1,22 @@
+name: Bug
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove keys and private data before you post. Report vulnerabilities privately instead.
+  - type: textarea
+    id: happened
+    attributes: { label: What happened, and what did you expect? }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Steps to reproduce }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version or commit }
+    validations: { required: true }
+  - type: input
+    id: environment
+    attributes: { label: Environment, description: "OS, Docker or Podman, and the model provider if relevant" }

@@ -1,0 +1,23 @@
+# Policy: docs/adr/0005-dependencies-and-licences.md
+fail-on-severity: moderate
+allow-licenses:
+  - 0BSD
+  - Apache-2.0
+  - BlueOak-1.0.0
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - CC0-1.0
+  - ISC
+  - MIT
+  - MPL-2.0
+  - PSF-2.0
+  - Python-2.0
+  - Python-2.0.1
+  - Unlicense
+  - Zlib
+# LGPL-3.0, the one approved exception.
+allow-dependencies-licenses:
+  - pkg:pypi/psycopg
+  - pkg:pypi/psycopg-binary
+deny-packages:
+  - pkg:pypi/litellm
