@@ -1005,6 +1005,14 @@
             "title": "Call Id",
             "type": "string"
           },
+          "paths": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -1042,6 +1050,14 @@
                 "type": "null"
               }
             ]
+          },
+          "paths": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
           },
           "result": {
             "anyOf": [
@@ -1588,6 +1604,61 @@
           }
         },
         "summary": "List Objective Events"
+      }
+    },
+    "/api/objectives/{id}/files/{call_id}": {
+      "get": {
+        "description": "The files that a tool use left behind, by path. Agents wrote them. A request that waits for\napproval names the uses it would start from in `start_from`.",
+        "operationId": "getStoredFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Getstoredfiles",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Stored Files"
       }
     },
     "/api/objectives/{id}/run": {

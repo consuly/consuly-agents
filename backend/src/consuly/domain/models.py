@@ -153,6 +153,17 @@ class ToolResult:
 
 
 @dataclass(frozen=True, slots=True)
+class StoredFiles:
+    """The text files that one tool call left behind. Later calls can start from them."""
+
+    id: UUID
+    call_id: UUID
+    paths: tuple[str, ...]
+    files: str
+    """JSON: the text of each path, with secrets removed."""
+
+
+@dataclass(frozen=True, slots=True)
 class Review:
     """A reviewer's comparison of the results with the success criteria."""
 

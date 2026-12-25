@@ -1,6 +1,7 @@
 """What people can look up while agents work, and afterwards."""
 
-from collections.abc import Iterable, Sequence
+import json
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
@@ -89,6 +90,15 @@ class Queries:
             if await tx.records.attempt(attempt_id) is None:
                 raise Unknown("unknown attempt")
             return await tx.records.tool_uses(attempt_id)
+
+    async def stored_files(self, objective_id: UUID, call_id: UUID) -> Mapping[str, str]:
+        """The text of each file that a tool use left behind, by path."""
+        async with self._database.transaction() as tx:
+            stored = await tx.records.stored_files(objective_id, call_id)
+        if stored is None:
+            raise Unknown("no files are stored for this use")
+        files: dict[str, str] = json.loads(stored.files)
+        return files
 
     async def waiting_calls(self) -> Sequence[WaitingCall]:
         async with self._database.transaction() as tx:

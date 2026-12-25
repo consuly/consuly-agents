@@ -59,6 +59,12 @@ def works() -> tuple[bool, object]:
     return r.get("exit_code") == 0 and "\n42\n" in r["stdout"], r
 
 
+def files_come_back() -> tuple[bool, object]:
+    r = run("echo b > b; ln -s /etc/passwd c; mkfifo d; head -c 5M /dev/zero > e", a="a")
+    texts = {f["path"]: f["text"] for f in r["files"]}
+    return texts == {"a": "a", "b": "b\n"} and r["left_out"] == 3, str(r)[:300]
+
+
 def own_kernel() -> tuple[bool, object]:
     r = run("uname -r; id -u; grep CapEff /proc/self/status")
     kernel, user, _, capabilities = r["stdout"].split()
@@ -143,6 +149,7 @@ def caller_leaves() -> tuple[bool, object]:
 
 CASES: list[Callable[[], tuple[bool, object]]] = [
     works,
+    files_come_back,
     own_kernel,
     no_network,
     no_host_files,

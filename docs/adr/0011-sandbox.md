@@ -11,8 +11,8 @@ Agents should write and test code. That code is as untrusted as the model and th
 
 **A VM for each use.** `code` writes files and runs one command in a new [Kata Containers](https://katacontainers.io)
 VM with its own kernel. It has no network, no folder of the host and no secret. Its memory, CPU, processes and time are
-limited, its system is read-only, and it is removed afterwards. Nothing leaves it but the exit code and the output, which
-are untrusted like any tool result.
+limited, its system is read-only, and it is removed afterwards. Nothing leaves it but the exit code, the output and
+small text files, which are untrusted like any tool result.
 
 **A small runner.** Starting VMs takes root, and the app must not have it. A root service of our own,
 [`deploy/sandbox/runner.py`](../../deploy/sandbox/runner.py), listens on a Unix socket that only one group may use. It takes files, a
@@ -40,7 +40,7 @@ outside it still needs a request, a decision and tested code.
 - A flaw in KVM, QEMU or Kata would reach the computer that also holds the app, the database and the keys. With confidential data,
   use a separate host.
 - Packages cannot be installed. The image has the common ones. Registries need a filtering proxy and a new decision.
-- Agents must send all files with each use, and other agents only see the output. Stored files come later.
+- A VM keeps nothing. What agents pass on is stored outside it: see [0012](0012-stored-files.md).
 - A VM needs about eight seconds to start and 220 MB, plus what the code uses. Two run at a time.
 - Kata 4.5.0 [ignores the limit for processes](https://github.com/kata-containers/kata-containers/issues/13824), so we use `nproc`, a
   limit for each user, which code without root rights cannot raise.

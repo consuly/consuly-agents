@@ -20,13 +20,20 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from consuly.adapters.tools.code import MAX_FILES_BYTES, Code
+from consuly.adapters.tools.code import (
+    MAX_FILES_BYTES,
+    MAX_STORED_BYTES,
+    MAX_STORED_FILES,
+    Code,
+)
 from consuly.adapters.tools.config import CodeModule, Mode, load_tools
 from consuly.adapters.tools.modules import build_tools
 from consuly.application.ports import ToolOutput, ToolRequest
 from consuly.application.queries import Queries
 from consuly.application.run import Outcome, Plan, PlannedTask, WorkResult
+from consuly.domain.models import Unknown
 from crew import CrewTeam, default_script, run_crew
+from team import SECRET
 
 RUNNER = Path(__file__).parents[2] / "deploy/sandbox/runner.py"
 
@@ -75,7 +82,7 @@ def test_it_writes_the_files_and_shows_what_happened(runner: Any) -> None:
     code = tool(runner)
     files = {"src/a.py": "print('é', 6 * 7)", "b.txt": "B"}
     output = use(code, program("python3 src/a.py; cat b.txt", **files))
-    assert output == ToolOutput(True, "Exit code 0\n\nstdout:\né 42\nB")
+    assert output == ToolOutput(True, "Exit code 0\n\nstdout:\né 42\nB", files)
     output = use(code, program("echo broken >&2; exit 3"))
     assert output == ToolOutput(False, "Exit code 3\n\nstderr:\nbroken\n")
     assert use(code, program("ls")).text == "Exit code 0"  # Nothing was kept.
@@ -136,12 +143,20 @@ def test_long_output_keeps_its_start_and_end(runner: Any) -> None:
     assert len(output.text) < 250
 
 
+def forged(**changes: object) -> str:
+    answer = {"exit_code": 0, "stdout": "", "stderr": "", "files": [], "left_out": 0}
+    return json.dumps(answer | changes)
+
+
 @pytest.mark.parametrize(
     ("written", "why"),
     [
         ("not json", "no valid answer"),
-        ('{"exit_code": "0", "stdout": "", "stderr": ""}', "no valid answer"),
-        ('{"exit_code": 0, "stdout": {}, "stderr": ""}', "no valid answer"),
+        (forged(exit_code="0"), "no valid answer"),
+        (forged(stdout={}), "no valid answer"),
+        (forged(files=[{"path": "a"}]), "no valid answer"),
+        (forged(files=[{"path": "a", "text": 1}]), "no valid answer"),
+        (forged(left_out="1"), "no valid answer"),
         ("[" * 100_000, "no valid answer"),
         ("x" * 100_000, "answered too much"),
     ],
@@ -162,6 +177,50 @@ def test_agent_code_can_forge_only_its_own_result(
     output = use(tool(runner), program("true"))
     assert not output.succeeded
     assert why in output.text
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"../a": ""},
+        {"/etc/passwd": ""},
+        {"a": "", "a/b": ""},
+        {"a": "\ud800"},
+        {"a": "x" * (MAX_STORED_BYTES + 1)},
+        {str(n): "" for n in range(MAX_STORED_FILES + 1)},
+    ],
+)
+def test_forged_files_are_not_stored(
+    runner: Any, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
+) -> None:
+    answer = json.loads(forged(files=[{"path": p, "text": t} for p, t in files.items()]))
+    monkeypatch.setattr(runner, "run", lambda request, caller: answer)
+    output = use(tool(runner), program("true"))
+    assert output.files == {}
+
+
+def test_the_small_text_files_are_kept(runner: Any) -> None:
+    command = (
+        "mkdir -p src .git node_modules/x; echo new > src/b.txt; echo x > .git/config;"
+        "echo x > node_modules/x/a.js; printf 'a\\0b' > nul; printf '\\xff' > latin;"
+        "head -c 2000000 /dev/zero | tr '\\0' x > large; ln -s /etc/passwd link; mkfifo pipe;"
+        "rm gone; echo changed > a.txt; exit 1"
+    )
+    output = use(tool(runner), program(command, **{"a.txt": "old", "gone": ""}))
+    assert not output.succeeded  # Kept all the same, so that an agent can correct them.
+    assert output.files == {"a.txt": "changed\n", "src/b.txt": "new\n"}
+    assert "5 files were not stored" in output.text
+
+
+def test_code_starts_from_stored_files(runner: Any) -> None:
+    given = {**program("cat a b", b="new"), "start_from": {"a": "old a ", "b": "old b"}}
+    output = asyncio.run(tool(runner).run(given, uuid4()))
+    assert output == ToolOutput(
+        True, "Exit code 0\n\nstdout:\nold a new", {"a": "old a ", "b": "new"}
+    )
+    given = {**program("true", **{"a/b": ""}), "start_from": {"a": ""}}
+    output = asyncio.run(tool(runner).run(given, uuid4()))
+    assert "both a file and a folder" in output.text
 
 
 def test_the_vm_is_removed_when_the_app_goes_away(runner: Any) -> None:
@@ -239,7 +298,7 @@ def test_too_much_or_invalid_text_is_refused() -> None:
         ({"command": ["a"]}, 400),
         ({"files": [{"path": "a"}]}, 400),
         ({"files": None}, 400),
-        ({"command": "x" * 4_000_001}, 413),
+        ({"command": "x" * 8_000_001}, 413),
     ],
 )
 def test_the_runner_does_not_trust_its_caller(
@@ -325,3 +384,63 @@ def test_a_worker_runs_code_and_uses_the_result(
         assert (await Queries(team.database).verify(team.objective.id)).valid
 
     run_crew(database_urls, scenario, script, tools=[tool(runner)])
+
+
+@pytest.mark.db
+def test_a_worker_goes_on_from_the_files_of_another(
+    runner: Any, database_urls: tuple[str, str]
+) -> None:
+    async def script(model: str, answer: type, context: dict[str, Any]) -> object:
+        if answer is not WorkResult:
+            return await default_script(model, answer, context)
+        if done := context.get("your_tool_uses"):
+            return WorkResult(True, done[-1]["text"])
+        if context["your_task"]["title"] == "A":
+            return ToolRequest("code", program(f"echo 'print(6 * 7)  # {SECRET}' > a.py"))
+        [stored] = [r["stored_files"] for r in context["results_for_your_task"]]
+        [(id, paths)] = stored.items()
+        assert paths == ["a.py"]
+        return ToolRequest("code", {**program("python3 a.py"), "start_from": [id]})
+
+    async def scenario(team: CrewTeam) -> None:
+        await team.start()
+        assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
+        queries = Queries(team.database)
+        async with team.database.transaction() as tx:
+            history = await tx.records.history(team.objective.id)
+        assert history.reports[1].summary == "Exit code 0\n\nstdout:\n42\n"
+        first, second = history.tool_uses
+        files = {"a.py": "print(6 * 7)  # [redacted]\n"}
+        for one in (first, second):
+            assert await queries.stored_files(team.objective.id, one.call_id) == files
+        with pytest.raises(Unknown):  # Another objective cannot reach them.
+            await queries.stored_files(uuid4(), first.call_id)
+        events = [e for e in await team.events() if e.type == "files.stored"]
+        assert [e.payload["count"] for e in events] == [1, 1]
+        assert "a.py" not in str(events)
+        assert (await queries.verify(team.objective.id)).valid
+
+    run_crew(database_urls, scenario, script, tools=[tool(runner)])
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("wrong", ["nonsense", str(uuid4())])
+def test_unknown_files_are_refused_before_anybody_is_asked(
+    runner: Any, database_urls: tuple[str, str], wrong: str
+) -> None:
+    async def script(model: str, answer: type, context: dict[str, Any]) -> object:
+        if answer is not WorkResult:
+            return await default_script(model, answer, context)
+        if done := context.get("your_tool_uses"):
+            return WorkResult(True, f"{done[-1]['outcome']}: {done[-1]['text']}")
+        return ToolRequest("code", {**program("true"), "start_from": [wrong]})
+
+    async def scenario(team: CrewTeam) -> None:
+        await team.start()
+        assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
+        async with team.database.transaction() as tx:
+            history = await tx.records.history(team.objective.id)
+        assert history.reports[0].summary.startswith("refused: 'start_from' names")
+
+    code = Code(CodeModule(mode=Mode.APPROVAL, socket=runner.SOCKET))
+    run_crew(database_urls, scenario, script, tools=[code])

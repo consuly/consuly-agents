@@ -90,7 +90,9 @@ worker really used, from our records and not from its report.
 
 `code` needs the [sandbox](../deploy/sandbox/README.md) on the same computer. The app sends the files and the
 command to a small root service, the runner, which starts one VM for each use and removes it afterwards
-([ADR 0011](adr/0011-sandbox.md)). Two run at a time, and nothing is kept between uses.
+([ADR 0011](adr/0011-sandbox.md)). Two run at a time. The text files that a use
+leaves behind are stored, and later uses in the same objective, also by other workers, can start from them
+([ADR 0012](adr/0012-stored-files.md)).
 
 All tools of a crew should be given to all its workers: any of them may get a task that needs one.
 
