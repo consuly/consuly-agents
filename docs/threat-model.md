@@ -9,12 +9,12 @@ can reach through tools.
 
 | Threat | Defence now | Still missing |
 |---|---|---|
-| Prompt injection spreads between agents through findings | Another agent must review each finding | Mark findings as data in prompts; tool isolation |
+| Prompt injection spreads between agents through findings | Another agent must review each finding. Prompts mark what other agents wrote as data, which lowers the risk but does not remove it | Tool isolation |
 | An agent misuses a tool | `Agent.may_use` denies by default. No tools exist | Enforcement in the tool runner, human approval, sandboxing |
 | Someone rewrites history | Append-only database role, hash chain | Storing chain heads outside the database |
 | A key leaks into the ledger | Known values and common key formats are redacted | Encoded or split keys are not recognised |
 | Prompts are sent to the wrong server | Endpoints are always explicit; ambient variables are ignored | An allow-list of hosts |
-| Runaway cost | Budget type only | Enforcement before each model call |
+| Runaway cost | The maximum use of each model call is reserved before it is sent | A price for `openai-compatible` servers: only tokens and time limit them |
 | A malicious dependency | Lockfiles, seven-day cooldown, pinned actions, dependency review | A stolen release older than seven days still gets through |
 | Unauthenticated access | Only health endpoints exist; Compose listens on localhost | Authentication and authorisation |
 

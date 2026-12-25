@@ -80,7 +80,7 @@ def test_unknown_use_keeps_the_whole_reservation(database_urls: tuple[str, str])
         gate = Gate(team.database)
         action = call(team, 10_000)
         await gate.start(action)
-        await gate.finish(action, seconds=1, failed=True)
+        await gate.finish(action, seconds=1, error="Timeout")
         assert types(await team.events())[-1] == "action.failed"
         with pytest.raises(BudgetExceeded, match="tokens"):
             await gate.start(call(team, 1))

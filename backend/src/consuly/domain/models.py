@@ -109,6 +109,17 @@ class Report:
 
 
 @dataclass(frozen=True, slots=True)
+class Review:
+    """A reviewer's comparison of the results with the success criteria."""
+
+    id: UUID
+    objective_id: UUID
+    reviewer_id: UUID
+    criteria_met: bool
+    feedback: str
+
+
+@dataclass(frozen=True, slots=True)
 class Finding:
     """A shared lesson. It is untrusted input and never grants permissions."""
 

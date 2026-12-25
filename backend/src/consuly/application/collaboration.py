@@ -1,12 +1,13 @@
 """How people and agents add to the shared record.
 
-Every method saves one record and its event in one transaction. Callers pass
-identifiers; roles are read from storage, so an agent cannot claim another one.
+Every method saves one record and its event in one transaction, or joins the
+caller's. Callers pass identifiers; roles are read from storage, so an
+agent cannot claim another one.
 """
 
 from uuid import UUID
 
-from consuly.application.ports import Database, Records, Transaction
+from consuly.application.ports import Database, Record, Records, Transaction, joined
 from consuly.domain.events import SYSTEM_CHAIN, Actor, ActorKind, NewEvent
 from consuly.domain.models import (
     Agent,
@@ -16,6 +17,7 @@ from consuly.domain.models import (
     FindingStatus,
     Objective,
     Report,
+    Review,
     Role,
     Task,
 )
@@ -53,9 +55,9 @@ class Collaboration:
                 allowed_tools=sorted(agent.allowed_tools),
             )
 
-    async def create_task(self, task: Task) -> None:
+    async def create_task(self, task: Task, tx: Transaction | None = None) -> None:
         task = redacted(task, self._redactor)
-        async with self._database.transaction() as tx:
+        async with joined(self._database, tx) as tx:
             planner = await _agent(tx.records, task.created_by)
             planner.require(Role.PLANNER)
             if await tx.records.objective(task.objective_id) is None:
@@ -73,9 +75,9 @@ class Collaboration:
                 depends_on=sorted(str(id) for id in task.depends_on),
             )
 
-    async def start_attempt(self, attempt: Attempt) -> None:
+    async def start_attempt(self, attempt: Attempt, tx: Transaction | None = None) -> None:
         attempt = redacted(attempt, self._redactor)
-        async with self._database.transaction() as tx:
+        async with joined(self._database, tx) as tx:
             worker = await _agent(tx.records, attempt.agent_id)
             worker.require(Role.WORKER)
             task = await _task(tx.records, attempt.task_id)
@@ -90,9 +92,11 @@ class Collaboration:
                 model=worker.model,
             )
 
-    async def add_report(self, agent_id: UUID, report: Report) -> None:
+    async def add_report(
+        self, agent_id: UUID, report: Report, tx: Transaction | None = None
+    ) -> None:
         report = redacted(report, self._redactor)
-        async with self._database.transaction() as tx:
+        async with joined(self._database, tx) as tx:
             agent = await _agent(tx.records, agent_id)
             attempt = await tx.records.attempt(report.attempt_id)
             if attempt is None:
@@ -113,11 +117,11 @@ class Collaboration:
                 kind=report.kind.value,
             )
 
-    async def propose_finding(self, finding: Finding) -> None:
+    async def propose_finding(self, finding: Finding, tx: Transaction | None = None) -> None:
         if finding.status is not FindingStatus.PROPOSED or finding.reviewed_by is not None:
             raise DomainError("a new finding cannot be reviewed already")
         finding = redacted(finding, self._redactor)
-        async with self._database.transaction() as tx:
+        async with joined(self._database, tx) as tx:
             author = await _agent(tx.records, finding.author_id)
             if await tx.records.objective(finding.objective_id) is None:
                 raise DomainError("unknown objective")
@@ -125,9 +129,9 @@ class Collaboration:
             await _log(tx, finding.objective_id, _actor(author), "finding.proposed", finding)
 
     async def review_finding(
-        self, reviewer_id: UUID, finding_id: UUID, *, confirmed: bool
+        self, reviewer_id: UUID, finding_id: UUID, *, confirmed: bool, tx: Transaction | None = None
     ) -> Finding:
-        async with self._database.transaction() as tx:
+        async with joined(self._database, tx) as tx:
             reviewer = await _agent(tx.records, reviewer_id)
             reviewer.require(Role.REVIEWER)
             finding = await tx.records.finding(finding_id, lock=True)
@@ -144,13 +148,30 @@ class Collaboration:
             )
         return reviewed
 
+    async def add_review(self, review: Review, tx: Transaction | None = None) -> None:
+        review = redacted(review, self._redactor)
+        async with joined(self._database, tx) as tx:
+            reviewer = await _agent(tx.records, review.reviewer_id)
+            reviewer.require(Role.REVIEWER)
+            if await tx.records.objective(review.objective_id) is None:
+                raise DomainError("unknown objective")
+            await tx.records.add(review)
+            await _log(
+                tx,
+                review.objective_id,
+                _actor(reviewer),
+                "objective.reviewed",
+                review,
+                criteria_met=review.criteria_met,
+            )
+
 
 async def _log(
     tx: Transaction,
     chain: UUID,
     actor: Actor,
     type: str,
-    record: Objective | Agent | Task | Attempt | Report | Finding,
+    record: Record,
     **facts: Json,
 ) -> None:
     payload = {**facts, "id": str(record.id), "sha256": fingerprint(record)}

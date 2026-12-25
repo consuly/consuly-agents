@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     DateTime,
     FetchedValue,
@@ -22,6 +23,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from consuly.adapters.db.ledger import metadata
+from consuly.application.ports import History, Record
 from consuly.domain.models import (
     Agent,
     Attempt,
@@ -31,6 +33,7 @@ from consuly.domain.models import (
     Objective,
     Report,
     ReportKind,
+    Review,
     Role,
     Task,
 )
@@ -92,6 +95,14 @@ findings = _table(
     Column("reviewed_by", Uuid),
 )
 
+reviews = _table(
+    "reviews",
+    Column("objective_id", Uuid),
+    Column("reviewer_id", Uuid),
+    Column("criteria_met", Boolean),
+    Column("feedback", Text),
+)
+
 
 class PostgresRecords:
     """Works inside the caller's transaction and never commits."""
@@ -99,7 +110,7 @@ class PostgresRecords:
     def __init__(self, connection: AsyncConnection) -> None:
         self._connection = connection
 
-    async def add(self, record: Objective | Agent | Task | Attempt | Report | Finding) -> None:
+    async def add(self, record: Record) -> None:
         table, values = _to_row(record)
         await self._connection.execute(insert(table).values(id=record.id, **values))
 
@@ -125,18 +136,11 @@ class PostgresRecords:
 
     async def task(self, id: UUID) -> Task | None:
         row = await self._get(tasks, id)
-        return row and Task(
-            id=row.id,
-            objective_id=row.objective_id,
-            created_by=row.created_by,
-            title=row.title,
-            instructions=row.instructions,
-            depends_on=frozenset(row.depends_on),
-        )
+        return row and _task(row)
 
     async def attempt(self, id: UUID) -> Attempt | None:
         row = await self._get(attempts, id)
-        return row and Attempt(row.id, row.task_id, row.agent_id, row.approach)
+        return row and _attempt(row)
 
     async def reports(self, attempt_id: UUID) -> Sequence[Report]:
         rows = await self._connection.execute(
@@ -144,19 +148,11 @@ class PostgresRecords:
             .where(reports.c.attempt_id == attempt_id)
             .order_by(reports.c.created_at, reports.c.id)
         )
-        return [Report(r.id, r.attempt_id, ReportKind(r.kind), r.summary) for r in rows]
+        return [_report(row) for row in rows]
 
     async def finding(self, id: UUID, *, lock: bool = False) -> Finding | None:
         row = await self._get(findings, id, lock=lock)
-        return row and Finding(
-            id=row.id,
-            objective_id=row.objective_id,
-            author_id=row.author_id,
-            statement=row.statement,
-            evidence=tuple(row.evidence),
-            status=FindingStatus(row.status),
-            reviewed_by=row.reviewed_by,
-        )
+        return row and _finding(row)
 
     async def save_review(self, finding: Finding) -> None:
         await self._connection.execute(
@@ -165,13 +161,65 @@ class PostgresRecords:
             .values(status=finding.status.value, reviewed_by=finding.reviewed_by)
         )
 
+    async def history(self, objective_id: UUID) -> History:
+        async def rows(table: Table, *joins: Table) -> Sequence[Row[Any]]:
+            query = select(table)
+            for left, right in zip((table, *joins), joins, strict=False):
+                query = query.join(right, left.c[f"{right.name[:-1]}_id"] == right.c.id)
+            owner = (table, *joins)[-1]
+            query = query.where(owner.c.objective_id == objective_id)
+            result = await self._connection.execute(query.order_by(table.c.created_at, table.c.id))
+            return result.all()
+
+        return History(
+            tasks=[_task(row) for row in await rows(tasks)],
+            attempts=[_attempt(row) for row in await rows(attempts, tasks)],
+            reports=[_report(row) for row in await rows(reports, attempts, tasks)],
+            findings=[_finding(row) for row in await rows(findings)],
+            reviews=[
+                Review(r.id, r.objective_id, r.reviewer_id, r.criteria_met, r.feedback)
+                for r in await rows(reviews)
+            ],
+        )
+
     async def _get(self, table: Table, id: UUID, *, lock: bool = False) -> Row[Any] | None:
         query = select(table).where(table.c.id == id)
         return (await self._connection.execute(query.with_for_update() if lock else query)).first()
 
 
+def _task(row: Row[Any]) -> Task:
+    return Task(
+        id=row.id,
+        objective_id=row.objective_id,
+        created_by=row.created_by,
+        title=row.title,
+        instructions=row.instructions,
+        depends_on=frozenset(row.depends_on),
+    )
+
+
+def _attempt(row: Row[Any]) -> Attempt:
+    return Attempt(row.id, row.task_id, row.agent_id, row.approach)
+
+
+def _report(row: Row[Any]) -> Report:
+    return Report(row.id, row.attempt_id, ReportKind(row.kind), row.summary)
+
+
+def _finding(row: Row[Any]) -> Finding:
+    return Finding(
+        id=row.id,
+        objective_id=row.objective_id,
+        author_id=row.author_id,
+        statement=row.statement,
+        evidence=tuple(row.evidence),
+        status=FindingStatus(row.status),
+        reviewed_by=row.reviewed_by,
+    )
+
+
 def _to_row(
-    record: Objective | Agent | Task | Attempt | Report | Finding,
+    record: Record,
 ) -> tuple[Table, dict[str, Any]]:
     match record:
         case Objective():
@@ -209,6 +257,13 @@ def _to_row(
                 "attempt_id": record.attempt_id,
                 "kind": record.kind.value,
                 "summary": record.summary,
+            }
+        case Review():
+            return reviews, {
+                "objective_id": record.objective_id,
+                "reviewer_id": record.reviewer_id,
+                "criteria_met": record.criteria_met,
+                "feedback": record.feedback,
             }
         case Finding():
             return findings, {

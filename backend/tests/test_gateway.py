@@ -1,18 +1,24 @@
 import asyncio
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import models
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models import Model
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RequestUsage
 
-from consuly.adapters.llm.config import Provider, load_models
+from consuly.adapters.llm.config import ModelSpec, Provider, load_models
 from consuly.adapters.llm.gateway import (
     ConfiguredModel,
     ModelConfigError,
     PydanticAIGateway,
     build_model,
 )
+from consuly.application.ports import Reply
 
 models.ALLOW_MODEL_REQUESTS = False  # no test may reach a real provider
 
@@ -61,16 +67,73 @@ def test_pasted_key_is_refused_without_being_printed(tmp_path: Path, field: str)
     assert "sk-pasted" not in str(error.value)
 
 
-def test_completion_reports_configured_provider_and_unknown_cost() -> None:
-    fake = ConfiguredModel(Provider.OPENAI_COMPATIBLE, TestModel(custom_output_text="hello"))
-    gateway = PydanticAIGateway({"local": fake})
-    result = asyncio.run(gateway.complete("local", instructions="Be brief", prompt="Hi"))
-    assert result.text == "hello"
-    assert result.usage.provider == "openai-compatible"
-    assert result.usage.input_tokens
-    assert result.usage.cost_usd is None
+@dataclass(frozen=True)
+class City:
+    name: str
+    population: int
+
+
+def ask(gateway: PydanticAIGateway, model: str = "m") -> Reply[City]:
+    return asyncio.run(
+        gateway.ask(model, instructions="Be brief", prompt="Hi", answer=City, max_output_tokens=50)
+    )
+
+
+def gateway(provider: Provider, model: Model) -> PydanticAIGateway:
+    return PydanticAIGateway({"m": ConfiguredModel(provider, model)})
+
+
+def test_answer_is_typed_and_reports_provider_and_unknown_cost() -> None:
+    fake = TestModel(custom_output_args={"name": "Singapore", "population": 6})
+    reply = ask(gateway(Provider.OPENAI_COMPATIBLE, fake))
+    assert reply.value == City("Singapore", 6)
+    assert reply.usage.provider == "openai-compatible"
+    assert reply.usage.input_tokens
+    assert reply.usage.cost_usd is None
+    settings = fake.last_model_request_parameters
+    assert settings is not None
+    assert not settings.allow_text_output
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        TextPart("Singapore"),
+        ToolCallPart("answer", {"name": "Singapore"}),
+        ToolCallPart("answer", "{not json"),
+        ToolCallPart("shell", {"name": "Singapore", "population": 6}),
+    ],
+)
+def test_an_answer_in_the_wrong_form_is_no_answer_but_its_use_counts(
+    part: TextPart | ToolCallPart,
+) -> None:
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        assert info.model_settings == {"max_tokens": 50, "max_retries": 0}
+        return ModelResponse(parts=[part], usage=RequestUsage(input_tokens=5, output_tokens=7))
+
+    result = ask(gateway(Provider.OPENAI, FunctionModel(reply)))
+    assert result.value is None
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (5, 7)
+
+
+def test_limit_is_never_below_the_text_and_knows_public_prices() -> None:
+    env = {"ANTHROPIC_API_KEY": "test-key"}
+    specs = {
+        "m": ModelSpec(
+            provider=Provider.ANTHROPIC, model="claude-sonnet-4-5", api_key_env="ANTHROPIC_API_KEY"
+        )
+    }
+    known = PydanticAIGateway.from_specs(specs, env)
+    prompt = "漢" * 500
+    limit = known.limit("m", instructions="", prompt=prompt, answer=City, max_output_tokens=100)
+    assert limit.tokens > len(prompt.encode()) + 100
+    assert limit.cost_usd is not None
+    assert limit.cost_usd > 0
+    unknown = gateway(Provider.OPENAI_COMPATIBLE, TestModel())
+    limit = unknown.limit("m", instructions="", prompt="x", answer=City, max_output_tokens=100)
+    assert limit.cost_usd is None
 
 
 def test_unknown_alias_is_refused() -> None:
     with pytest.raises(ModelConfigError, match="nope"):
-        asyncio.run(PydanticAIGateway({}).complete("nope", instructions="", prompt=""))
+        ask(PydanticAIGateway({}), "nope")
