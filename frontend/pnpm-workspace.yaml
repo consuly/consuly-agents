@@ -1,0 +1,7 @@
+# Supply-chain cooldown in minutes: ignore releases younger than a week (ADR 0005).
+minimumReleaseAge: 10080
+
+peerDependencyRules:
+  allowedVersions:
+    # Declares TypeScript 5 only, but SvelteKit 3 needs 6. CI checks its output.
+    'openapi-typescript>typescript': '6'

@@ -1,0 +1,8 @@
+.svelte-kit/
+build/
+test-results/
+playwright-report/
+pnpm-lock.yaml
+pnpm-workspace.yaml
+openapi.json
+src/lib/schema.d.ts
