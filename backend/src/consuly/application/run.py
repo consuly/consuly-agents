@@ -31,6 +31,7 @@ from consuly.domain.models import (
     Review,
     Role,
     Task,
+    Unknown,
 )
 from consuly.domain.redaction import Json
 
@@ -150,7 +151,7 @@ class Run:
             raise DomainError("a crew needs workers, each listed once")
         async with self._database.transaction() as tx:
             if await tx.records.objective(objective_id) is None:
-                raise DomainError("unknown objective")
+                raise Unknown("unknown objective")
             for id, role in (
                 (crew.planner, Role.PLANNER),
                 *((id, Role.WORKER) for id in crew.workers),
@@ -361,7 +362,7 @@ class Run:
 async def _agent(tx: Transaction, id: UUID) -> Agent:
     agent = await tx.records.agent(id)
     if agent is None:
-        raise DomainError("unknown agent")
+        raise Unknown("unknown agent")
     return agent
 
 

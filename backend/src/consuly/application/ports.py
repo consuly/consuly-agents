@@ -34,6 +34,9 @@ class CallLimit:
 class ModelGateway(Protocol):
     """Talks to any configured model through its alias. `answer` is a dataclass."""
 
+    @property
+    def aliases(self) -> Sequence[str]: ...
+
     def limit[T](
         self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
     ) -> CallLimit: ...
@@ -58,7 +61,13 @@ class Ledger(Protocol):
         """Nobody else can append to this chain until the transaction ends."""
         ...
 
-    async def read(self, objective_id: UUID) -> Sequence[Event]: ...
+    async def read(
+        self, objective_id: UUID, *, after: int = 0, limit: int | None = None
+    ) -> Sequence[Event]: ...
+
+    async def read_runs(self) -> Sequence[Event]:
+        """When runs started and ended, for all objectives."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +104,12 @@ class Records(Protocol):
 
     async def save_review(self, finding: Finding) -> None: ...
 
+    async def agents(self) -> Sequence[Agent]: ...
+
+    async def objectives(self) -> Sequence[Objective]:
+        """Newest first."""
+        ...
+
     async def history(self, objective_id: UUID) -> History: ...
 
 
@@ -109,6 +124,10 @@ class ControlStore(Protocol):
 
     async def read(self, targets: Sequence[Target]) -> Sequence[Control]:
         """Targets that were never controlled are left out."""
+        ...
+
+    async def held(self) -> Sequence[Control]:
+        """Everything paused or stopped."""
         ...
 
     async def save(self, control: Control) -> None: ...

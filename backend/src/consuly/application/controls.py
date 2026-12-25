@@ -9,7 +9,7 @@ from uuid import UUID
 from consuly.application.ports import Database, Transaction
 from consuly.domain.control import EVERYTHING, Control, ControlState, Scope, Target
 from consuly.domain.events import SYSTEM_CHAIN, Actor, ActorKind, NewEvent
-from consuly.domain.models import DomainError
+from consuly.domain.models import DomainError, Unknown
 from consuly.domain.redaction import Redactor
 
 
@@ -73,7 +73,7 @@ async def _chain(tx: Transaction, target: Target) -> UUID:
         return task.objective_id
     if target.scope is Scope.AGENT and await tx.records.agent(id):
         return SYSTEM_CHAIN
-    raise DomainError(f"unknown {target.scope}")
+    raise Unknown(f"unknown {target.scope}")
 
 
 async def _log(

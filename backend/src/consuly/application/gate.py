@@ -16,7 +16,7 @@ from consuly.domain.control import (
     check_controls,
 )
 from consuly.domain.events import Actor, ActorKind, ModelUsage, NewEvent
-from consuly.domain.models import Agent, DomainError, Objective
+from consuly.domain.models import Agent, DomainError, Objective, Unknown
 from consuly.domain.redaction import Json
 
 
@@ -89,7 +89,7 @@ class Gate:
         agent = await tx.records.agent(action.agent_id)
         objective = await tx.records.objective(action.objective_id)
         if agent is None or objective is None:
-            raise DomainError("unknown agent or objective")
+            raise Unknown("unknown agent or objective")
         targets = [
             EVERYTHING,
             Target(Scope.OBJECTIVE, str(objective.id)),
@@ -100,10 +100,10 @@ class Gate:
         if action.attempt_id is not None:
             attempt = await tx.records.attempt(action.attempt_id)
             if attempt is None:
-                raise DomainError("unknown attempt")
+                raise Unknown("unknown attempt")
             task = await tx.records.task(attempt.task_id)
             if task is None:
-                raise DomainError("unknown task")
+                raise Unknown("unknown task")
             if attempt.agent_id != agent.id or task.objective_id != objective.id:
                 raise DomainError("this attempt belongs to another agent or objective")
             targets.append(Target(Scope.TASK, str(task.id)))

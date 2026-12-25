@@ -71,6 +71,13 @@ def test_an_action_is_recorded_from_start_to_finish(database_urls: tuple[str, st
         async with team.database.transaction() as tx:
             spent = await tx.budget.spent(team.objective.id)
         assert (spent.tokens, spent.cost_usd, spent.seconds) == (7, Decimal("0.02"), 1)
+        assert spent.cost_is_complete
+
+        unpriced = call(team)
+        await gate.start(unpriced)
+        await gate.finish(unpriced, seconds=1, usage=usage(7))
+        async with team.database.transaction() as tx:
+            assert not (await tx.budget.spent(team.objective.id)).cost_is_complete
 
     run(database_urls, scenario)
 

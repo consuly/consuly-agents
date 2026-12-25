@@ -116,23 +116,19 @@ class PostgresRecords:
 
     async def objective(self, id: UUID) -> Objective | None:
         row = await self._get(objectives, id)
-        return row and Objective(
-            id=row.id,
-            goal=row.goal,
-            success_criteria=tuple(row.success_criteria),
-            budget=Budget(row.max_cost_usd, row.max_tokens, row.max_seconds),
-            constraints=tuple(row.constraints),
-        )
+        return row and _objective(row)
+
+    async def objectives(self) -> Sequence[Objective]:
+        query = select(objectives).order_by(objectives.c.created_at.desc())
+        return [_objective(row) for row in await self._connection.execute(query)]
 
     async def agent(self, id: UUID) -> Agent | None:
         row = await self._get(agents, id)
-        return row and Agent(
-            id=row.id,
-            name=row.name,
-            role=Role(row.role),
-            model=row.model,
-            allowed_tools=frozenset(row.allowed_tools),
-        )
+        return row and _agent(row)
+
+    async def agents(self) -> Sequence[Agent]:
+        query = select(agents).order_by(agents.c.created_at)
+        return [_agent(row) for row in await self._connection.execute(query)]
 
     async def task(self, id: UUID) -> Task | None:
         row = await self._get(tasks, id)
@@ -185,6 +181,26 @@ class PostgresRecords:
     async def _get(self, table: Table, id: UUID, *, lock: bool = False) -> Row[Any] | None:
         query = select(table).where(table.c.id == id)
         return (await self._connection.execute(query.with_for_update() if lock else query)).first()
+
+
+def _objective(row: Row[Any]) -> Objective:
+    return Objective(
+        id=row.id,
+        goal=row.goal,
+        success_criteria=tuple(row.success_criteria),
+        budget=Budget(row.max_cost_usd, row.max_tokens, row.max_seconds),
+        constraints=tuple(row.constraints),
+    )
+
+
+def _agent(row: Row[Any]) -> Agent:
+    return Agent(
+        id=row.id,
+        name=row.name,
+        role=Role(row.role),
+        model=row.model,
+        allowed_tools=frozenset(row.allowed_tools),
+    )
 
 
 def _task(row: Row[Any]) -> Task:

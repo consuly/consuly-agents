@@ -122,6 +122,8 @@ class Spent:
     tokens: int
     cost_usd: Decimal
     seconds: int
+    cost_is_complete: bool
+    """False if the price of any action is unknown, so the real cost is higher."""
 
 
 def check_budget(budget: Budget, spent: Spent, action: Action) -> None:
