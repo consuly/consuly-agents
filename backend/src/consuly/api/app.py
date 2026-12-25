@@ -1,7 +1,6 @@
 """The web application.
 
-Only health endpoints exist. ADR on authentication required before adding an
-endpoint that serves data (docs/threat-model.md).
+Everything except the two health endpoints needs the password (ADR 0006).
 """
 
 import asyncio
@@ -17,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from consuly.api.access import PasswordGate
 from consuly.settings import Settings
 
 READY_TIMEOUT_SECONDS = 3
@@ -41,6 +41,9 @@ def create_app(settings: Settings) -> FastAPI:
         title="Consuly", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None
     )
 
+    # Added first, so the security headers below also cover refusals.
+    app.add_middleware(PasswordGate, password=settings.password)
+
     @app.middleware("http")
     async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -49,6 +52,9 @@ def create_app(settings: Settings) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        # Pages and data are private. Only build files with a hash in their name may be kept.
+        if not request.url.path.startswith("/_app/immutable/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/healthz", operation_id="getHealth")
