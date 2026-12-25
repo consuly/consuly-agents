@@ -62,6 +62,7 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "--strict-markers --import-mode=importlib"
 markers = ["db: needs PostgreSQL (CONSULY_TEST_DATABASE_URL)"]
 

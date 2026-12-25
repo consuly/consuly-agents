@@ -1,8 +1,6 @@
 """Stores objectives, agents, tasks, attempts, reports and findings."""
 
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -21,9 +19,9 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection
 
-from consuly.adapters.db.ledger import PostgresLedger, metadata
+from consuly.adapters.db.ledger import metadata
 from consuly.domain.models import (
     Agent,
     Attempt,
@@ -36,7 +34,6 @@ from consuly.domain.models import (
     Role,
     Task,
 )
-from consuly.domain.redaction import Redactor
 
 
 def _table(name: str, *columns: Column[Any]) -> Table:
@@ -222,22 +219,3 @@ def _to_row(
                 "status": record.status.value,
                 "reviewed_by": record.reviewed_by,
             }
-
-
-@dataclass(frozen=True, slots=True)
-class PostgresTransaction:
-    records: PostgresRecords
-    ledger: PostgresLedger
-
-
-class PostgresDatabase:
-    def __init__(self, engine: AsyncEngine, redactor: Redactor) -> None:
-        self._engine = engine
-        self._redactor = redactor
-
-    @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[PostgresTransaction]:
-        async with self._engine.begin() as connection:
-            yield PostgresTransaction(
-                PostgresRecords(connection), PostgresLedger(connection, self._redactor)
-            )

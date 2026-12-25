@@ -59,6 +59,20 @@ call it. Each change saves the record and its event in one transaction.
   valid. A changed record no longer matches its event.
 - Events that belong to no objective, such as registering an agent, use one reserved chain.
 
+## How actions are controlled
+
+`application/gate.py` is the only way for an agent to act, and `application/controls.py` is how a person
+pauses, resumes or stops work. Nothing calls them yet except tests.
+
+- An action starts only if the agent may do it, nothing covering it is paused or stopped, and the
+  budget covers its maximum. Its reservation and its "started" event are saved together.
+- Real use replaces the reservation when the action ends. Unknown use keeps counting in full.
+- The time budget counts the time that actions take, added together. A paused objective uses none.
+- After a pause is saved, no action starts. Running actions may finish and are recorded.
+- A stop is final. Stopping everything stops each existing objective; new objectives can still run.
+- The reason for a pause or stop is stored in the permanent ledger. Do not put personal data in it.
+- Controls need their own database connections, so that a pause does not queue behind busy agents.
+
 ## Rules
 
 1. **Agents collaborate only through stored records.** There are no private messages, so the
@@ -73,7 +87,8 @@ call it. Each change saves the record and its event in one transaction.
 6. **Code enforces budgets**, not prompts.
 7. **Secrets are named, not stored.** Config holds the name of an environment variable.
 
-Today, code enforces rules 2 and 3 for stored records, and the default denial in rule 5.
+Today, code enforces rules 2 and 3 for stored records, the default denial in rule 5, and rule 6 for
+every action that passes the gate.
 The rest must be enforced as orchestration is built.
 
 ## Decisions
