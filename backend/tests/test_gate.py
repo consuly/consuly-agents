@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from consuly.adapters.db.database import PostgresDatabase
@@ -12,6 +13,7 @@ from consuly.application.gate import Gate
 from consuly.domain.control import (
     EVERYTHING,
     Action,
+    BudgetBusy,
     BudgetExceeded,
     NotAllowed,
     Paused,
@@ -138,7 +140,40 @@ def test_parallel_workers_cannot_overspend(database_urls: tuple[str, str]) -> No
             *(gate.start(call(team, 1_000)) for _ in range(40)), return_exceptions=True
         )
         assert results.count(None) == 10
-        assert sum(isinstance(r, BudgetExceeded) for r in results) == 30
+        assert sum(isinstance(r, BudgetBusy) for r in results) == 30
+
+    run(database_urls, scenario)
+
+
+def test_budget_held_by_running_actions_may_come_back_but_not_from_a_dead_process(
+    database_urls: tuple[str, str],
+) -> None:
+    async def scenario(team: Team) -> None:
+        gate = Gate(team.database)
+        running = call(team, 10_000)
+        await gate.start(running)
+        with pytest.raises(BudgetBusy, match="tokens"):
+            await gate.start(call(team, 1))
+        with pytest.raises(BudgetExceeded):
+            await gate.start(call(team, 10_001))
+        await gate.finish(running, seconds=1, error="ModelRateLimitError", charged=False)
+
+        dead = call(team, 10_000)
+        await gate.start(dead)
+        owner = create_async_engine(database_urls[0])
+        async with owner.begin() as connection:
+            await connection.execute(
+                text(
+                    "UPDATE consuly.budget_reservations "
+                    "SET created_at = created_at - interval '32 seconds' WHERE id = :id"
+                ),
+                {"id": dead.id},
+            )
+        await owner.dispose()
+        with pytest.raises(BudgetExceeded, match="tokens"):
+            await gate.start(call(team, 1))
+        # Waiting is not recorded, a refusal is.
+        assert types(await team.events()).count("action.refused") == 2
 
     run(database_urls, scenario)
 

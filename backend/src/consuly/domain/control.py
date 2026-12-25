@@ -21,6 +21,10 @@ class BudgetExceeded(ActionRefused):
     """The action could cost more than what is left."""
 
 
+class BudgetBusy(ActionRefused):
+    """It does not fit now, but may once running actions end. Try again later."""
+
+
 class Scope(StrEnum):
     ALL = "all"
     OBJECTIVE = "objective"
@@ -124,12 +128,28 @@ class Spent:
     seconds: int
     cost_is_complete: bool
     """False if the price of any action is unknown, so the real cost is higher."""
+    running_tokens: int = 0
+    running_cost_usd: Decimal = Decimal(0)
+    running_seconds: int = 0
+    """The part reserved by actions that run now. Some of it may become free again."""
 
 
 def check_budget(budget: Budget, spent: Spent, action: Action) -> None:
-    if spent.tokens + action.max_tokens > budget.max_tokens:
-        raise BudgetExceeded("not enough tokens left")
-    if spent.cost_usd + (action.max_cost_usd or 0) > budget.max_cost_usd:
-        raise BudgetExceeded("not enough money left")
-    if spent.seconds + action.max_seconds > budget.max_seconds:
-        raise BudgetExceeded("not enough time left")
+    busy = None
+    for name, limit, used, running, wanted in (
+        ("tokens", budget.max_tokens, spent.tokens, spent.running_tokens, action.max_tokens),
+        (
+            "money",
+            budget.max_cost_usd,
+            spent.cost_usd,
+            spent.running_cost_usd,
+            action.max_cost_usd or 0,
+        ),
+        ("time", budget.max_seconds, spent.seconds, spent.running_seconds, action.max_seconds),
+    ):
+        if used - running + wanted > limit:
+            raise BudgetExceeded(f"not enough {name} left")
+        if used + wanted > limit:
+            busy = name
+    if busy:
+        raise BudgetBusy(f"running actions hold the {busy} that is left")

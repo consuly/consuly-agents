@@ -52,12 +52,18 @@ Failures are reported too, so other agents do not repeat them.
 `application/run.py` holds these steps, and `adapters/workflows` runs them durably with DBOS. The first
 version has these limits:
 
-- One worker tries each task. If it fails, the next worker in the crew tries with its own model.
+- One worker tries each task. If it fails, another one tries with its own model, up to three in total.
+  Stopped workers are skipped.
 - An objective runs once, for at most 10 rounds of at most 10 tasks.
 - Agents only exchange text. They have no tools.
-- A model call gets three tries, and each one counts against the budget. It has 120 seconds and 4,096
-  output tokens. The reservation assumes one token per byte of prompt, so a small budget may be
+- A run ends with `no_progress` after two rounds in a row without a new success. A task that succeeded
+  before, with the same title and instructions, is not new.
+- A model call gets three tries, and each one counts against the budget. If our rules refuse an answer,
+  the next try says why. A call has 120 seconds and 4,096 output tokens. The reservation assumes one token per byte of prompt, so a small budget may be
   refused although the real call would fit.
+- A provider that is busy or limits the rate is asked up to eight times, after the wait it asks for but
+  at most about a minute. These calls were not charged, so they use no budget. A request that a provider
+  refuses, for example without credit, is not repeated.
 
 After a crash or restart, a run continues from its last finished step. A model call that was cut off is
 made again, and both calls appear in the ledger.
@@ -86,6 +92,8 @@ pauses, resumes or stops work.
   budget covers its maximum. Its reservation and its "started" event are saved together.
 - Real use replaces the reservation when the action ends. Unknown use keeps counting in full. If a price
   is unknown, `cost_is_complete` is false and only tokens and time limit the action.
+- If only running actions stand in the way, an action waits for them instead of being refused. An action
+  whose process died is not waited for once its time limit and 30 seconds have passed.
 - The time budget counts the time that actions take, added together. A paused objective uses none.
 - After a pause is saved, no action starts. Running actions may finish and are recorded.
 - A stop is final. Stopping everything stops each existing objective; new objectives can still run.

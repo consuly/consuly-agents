@@ -14,6 +14,19 @@ from consuly.domain.models import Agent, Attempt, Finding, Objective, Report, Re
 type Record = Objective | Agent | Task | Attempt | Report | Finding | Review
 
 
+class ModelBusy(Exception):
+    """The provider did not take the request now and charged nothing. Try again later."""
+
+    def __init__(self, reason: str, retry_after: float | None = None) -> None:
+        super().__init__(reason)
+        self.retry_after = retry_after
+        """Seconds that the provider asked us to wait, if it said."""
+
+
+class ModelRefused(Exception):
+    """The provider will not take this request, for example without credit. Nothing was charged."""
+
+
 @dataclass(frozen=True, slots=True)
 class Reply[T]:
     value: T | None
@@ -21,6 +34,8 @@ class Reply[T]:
 
     None if the model did not answer in the requested form."""
     usage: ModelUsage
+    cut_off: bool = False
+    """The answer reached the output limit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +59,11 @@ class ModelGateway(Protocol):
     async def ask[T](
         self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
     ) -> Reply[T]:
-        """Makes one request, without retries, so that every request is counted."""
+        """Makes one request, without retries, so that every request is counted.
+
+        Raises ModelBusy or ModelRefused, with a reason that holds no content, only if
+        nothing was charged. After any other error, assume that it was.
+        """
         ...
 
 

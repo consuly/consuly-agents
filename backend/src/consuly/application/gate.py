@@ -1,5 +1,6 @@
 """The only way for an agent to act: check, reserve and record, then settle."""
 
+from decimal import Decimal
 from uuid import UUID
 
 from consuly.application.ports import Database, Transaction, joined
@@ -28,7 +29,8 @@ class Gate:
         """Returns only if the action may run now. Otherwise raises ActionRefused.
 
         Permission and budget refusals are recorded. A pause or stop already has
-        its own event, and a waiting agent would repeat the refusal many times.
+        its own event, and an agent that waits for a resume or for budget would
+        repeat the refusal many times.
         """
         async with self._database.transaction() as tx:
             agent, objective, targets = await self._load(tx, action)
@@ -66,24 +68,36 @@ class Gate:
         seconds: int,
         usage: ModelUsage | None = None,
         error: str | None = None,
+        charged: bool = True,
         tx: Transaction | None = None,
     ) -> None:
         """Replace the reservation with real use. Allowed during a pause or after a stop.
 
         Whatever is unknown keeps counting as reserved, so a failed call that may
-        have been charged does not free its budget.
+        have been charged does not free its budget. `charged=False` says that the
+        provider surely did no work, for example because it refused the request.
         """
         tokens = None
         if usage and usage.input_tokens is not None and usage.output_tokens is not None:
             tokens = usage.input_tokens + usage.output_tokens
         amount = Amount(tokens, usage.cost_usd if usage else None, seconds)
+        if not charged:
+            amount = Amount(0, Decimal(0), seconds)
         async with joined(self._database, tx) as tx:
             if not await tx.budget.settle(action.id, amount):
                 raise DomainError("this action is not running")
             if error is None:
                 await _log(tx, action, "action.finished", usage=usage, seconds=seconds)
             else:
-                await _log(tx, action, "action.failed", usage=usage, seconds=seconds, error=error)
+                await _log(
+                    tx,
+                    action,
+                    "action.failed",
+                    usage=usage,
+                    seconds=seconds,
+                    error=error,
+                    charged=charged,
+                )
 
     async def _load(self, tx: Transaction, action: Action) -> tuple[Agent, Objective, list[Target]]:
         agent = await tx.records.agent(action.agent_id)

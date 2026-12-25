@@ -82,6 +82,9 @@ def test_a_person_can_run_follow_and_verify_an_objective(database_urls: tuple[st
             "cost_usd": "0.004",
             "seconds": 4,
             "cost_is_complete": True,
+            "running_tokens": 0,
+            "running_cost_usd": "0",
+            "running_seconds": 0,
         }
         assert [r["summary"] for r in details["history"]["reports"]] == [
             "A by model-1",
