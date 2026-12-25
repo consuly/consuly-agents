@@ -27,6 +27,10 @@ class ReportKind(StrEnum):
     RESULT = "result"
     FAILURE = "failure"
 
+    @property
+    def is_final(self) -> bool:
+        return self is not ReportKind.PROGRESS
+
 
 @dataclass(frozen=True, slots=True)
 class Budget:
@@ -66,6 +70,10 @@ class Agent:
 
     def may_use(self, tool: str) -> bool:
         return tool in self.allowed_tools
+
+    def require(self, role: Role) -> None:
+        if self.role is not role:
+            raise DomainError(f"only a {role} may do this, not a {self.role}")
 
 
 @dataclass(frozen=True, slots=True)
