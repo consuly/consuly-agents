@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from consuly.adapters.db.database import PostgresDatabase
 from consuly.adapters.llm.config import load_models
 from consuly.adapters.llm.gateway import PydanticAIGateway
-from consuly.adapters.tools.config import load_tools
+from consuly.adapters.tools.config import ToolsFile, load_tools
 from consuly.adapters.tools.modules import build_tools
 from consuly.adapters.workflows.runner import Runner
 from consuly.api.access import PasswordGate
@@ -53,9 +53,11 @@ def create_app(
 ) -> FastAPI:
     specs = load_models(settings.models_file) if settings.models_file else {}
     gateway = models or PydanticAIGateway.from_specs(specs, env)
+    tools_file = load_tools(settings.tools_file) if settings.tools_file else ToolsFile()
     if tools is None:
-        tools = build_tools(load_tools(settings.tools_file)) if settings.tools_file else []
+        tools = build_tools(tools_file, env)
     keys = [env.get(spec.api_key_env, "") for spec in specs.values() if spec.api_key_env]
+    keys += [env.get(name, "") for name in tools_file.secrets]
     database_password = make_url(settings.database_url).password or ""
     redactor = Redactor([settings.password, database_password, *keys])
 

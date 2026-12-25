@@ -202,7 +202,12 @@ def test_agents_get_only_tools_that_are_switched_on(database_urls: tuple[str, st
 
     with api(database_urls, script, [FakeTool()]) as client:
         assert client.get("/api/tools").json() == [
-            {"name": "note", "description": "Take a note.", "max_uses": 200}
+            {
+                "name": "note",
+                "description": "Take a note.",
+                "needs_approval": False,
+                "max_uses": 200,
+            }
         ]
         agent = {"name": "x", "role": "worker", "model": "model-1", "tools": ["fetch"]}
         assert "not switched on" in str(post(client, "/api/agents", agent, 409))
@@ -219,6 +224,53 @@ def test_agents_get_only_tools_that_are_switched_on(database_urls: tuple[str, st
         assert use["decision"]["decided_by"] == "consuly"
         assert use["result"]["text"] == "noted hello"
         assert client.get(f"/api/attempts/{uuid4()}/tools").status_code == 404
+
+
+def test_a_person_approves_or_refuses_over_http(database_urls: tuple[str, str]) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def script(model: str, answer: type, context: dict[str, Any]) -> object:
+        if answer is WorkResult:
+            done = context.get("your_tool_uses", [])
+            if len(done) < 2 and context["your_task"]["title"] == "A":
+                return ToolRequest("note", {"text": f"<b>{len(done)}</b>"})
+            seen.extend(done)
+        return await default_script(model, answer, context)
+
+    tool = FakeTool(needs_approval=True)
+    with api(database_urls, script, [tool]) as client:
+
+        def waiting() -> list[dict[str, Any]]:
+            calls = client.get("/api/approvals").json()
+            return [c for c in calls if c["objective_id"] == id]
+
+        id, crew = prepare(client, ["note"])
+        post(client, f"/api/objectives/{id}/run", crew, 202)
+        wait_until(lambda: len(waiting()) == 1)
+        [first] = waiting()
+        assert first["agent_id"] in crew["workers"]
+        assert first["call"]["arguments"] == '{"text": "<b>0</b>"}'
+        time.sleep(0.3)
+        assert tool.ran == []
+        url = f"/api/approvals/{first['call']['id']}"
+        post(client, url, {"approve": True}, 204)
+        assert post(client, url, {"approve": False}, 409)["detail"] == "this was already decided"
+        wait_until(lambda: waiting() not in ([], [first]))
+        [second] = waiting()
+        answer = {"approve": False, "reason": "Too long"}
+        post(client, f"/api/approvals/{second['call']['id']}", answer, 204)
+        wait_until(lambda: status(client, id) == "criteria_met")
+        assert tool.ran == ["<b>0</b>"]
+        assert [(u["outcome"], u["text"]) for u in seen] == [
+            ("succeeded", "noted <b>0</b>"),
+            ("refused", "Too long"),
+        ]
+        assert waiting() == []
+        events = client.get(f"/api/objectives/{id}/events").json()
+        decided = [e for e in events if e["type"] in ("tool.approved", "tool.refused")]
+        assert [(e["actor_kind"], e["actor"]) for e in decided] == [("human", "ana")] * 2
+        assert client.get(f"/api/objectives/{id}/verification").json()["valid"]
+        post(client, f"/api/approvals/{uuid4()}", {"approve": True}, 404)
 
 
 def test_mistakes_get_a_clear_answer(database_urls: tuple[str, str]) -> None:

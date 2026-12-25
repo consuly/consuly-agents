@@ -10,8 +10,9 @@ can reach through tools.
 | Threat | Defence now | Still missing |
 |---|---|---|
 | Prompt injection spreads between agents through findings | Another agent must review each finding. Prompts mark what other agents wrote as data, which lowers the risk but does not remove it. Text never grants a permission | Tool isolation |
-| An agent misuses a tool | Tools are off by default. The admin's file, the agent's registration and the gate must all allow each use, and only the stored request runs ([0009](adr/0009-tools.md)) | Human approval, sandboxing |
+| An agent misuses a tool | Tools are off by default. The admin's file, the agent's registration and the gate must all allow each use, and only the stored request runs ([0009](adr/0009-tools.md)). The admin can require a person's approval for each use ([0010](adr/0010-approval-and-email.md)) | Sandboxing |
 | A tool reaches our own network | Every address, also after a redirect, must be public, and the connection uses the address that was checked | |
+| A page tricks an agent into sending an email | A list of recipients, approval, and a limit for each objective | With `automatic`, listed people can get unwanted text |
 | Data leaves through a tool, for example inside a URL | A list of allowed domains. Known secrets are removed from requests | With `"*"`, nothing prevents it. Do not combine it with confidential data |
 | Someone rewrites history | Append-only database role, hash chain | Storing chain heads outside the database |
 | A key leaks into the ledger | Known values and common key formats are redacted | Encoded or split keys are not recognised |

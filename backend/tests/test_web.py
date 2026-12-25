@@ -3,7 +3,6 @@
 import asyncio
 import gzip
 import ssl
-import subprocess
 import threading
 from collections.abc import Iterator, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +14,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from certificate import create
 from consuly.adapters.tools.config import FetchModule, Mode, ToolsFile, WebModule, load_tools
 from consuly.adapters.tools.modules import build_tools
 from consuly.adapters.tools.web import MAX_PER_SITE, Fetch, Ping, Sites, is_public
@@ -211,13 +211,7 @@ def test_proxy_variables_are_ignored(port: int, monkeypatch: pytest.MonkeyPatch)
 
 
 def test_the_certificate_must_match_the_name(tmp_path: Path) -> None:
-    key, certificate = tmp_path / "key.pem", tmp_path / "cert.pem"
-    subprocess.run(  # noqa: S603
-        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",  # noqa: S607
-         "-nodes", "-days", "2", "-subj", "/CN=test", "-addext", f"subjectAltName=DNS:{SITE}",
-         "-keyout", key, "-out", certificate],
-        check=True, capture_output=True,
-    )  # fmt: skip
+    certificate, key = create(tmp_path, SITE)
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     context.load_cert_chain(certificate, key)
     Site.seen = []
@@ -315,16 +309,16 @@ def test_a_large_crew_does_not_flood_a_site(port: int) -> None:
 
 
 def test_the_file_decides_which_tools_exist(tmp_path: Path) -> None:
-    assert build_tools(load_tools(EXAMPLE)) == []
-    assert build_tools(ToolsFile()) == []
+    assert build_tools(load_tools(EXAMPLE), {}) == []
+    assert build_tools(ToolsFile(), {}) == []
     file = tmp_path / "tools.toml"
     file.write_text('[fetch]\nmode = "automatic"\ndomains = ["Example.com"]\nmax_uses = 3\n')
-    [tool] = build_tools(load_tools(file))
+    [tool] = build_tools(load_tools(file), {})
     assert (tool.name, tool.max_uses) == ("fetch", 3)
     assert "example.com" in tool.description
     old = tool.policy
     file.write_text('[fetch]\nmode = "automatic"\ndomains = ["*"]\nmax_uses = 3\n')
-    assert build_tools(load_tools(file))[0].policy != old
+    assert build_tools(load_tools(file), {})[0].policy != old
 
 
 @pytest.mark.parametrize(

@@ -13,3 +13,4 @@ an accepted ADR: add a new one that replaces it, and update the old status.
 - [0007](0007-orchestration-and-control.md): One gate for every agent action, with pause and stop
 - [0008](0008-large-crews.md): Large crews on one objective
 - [0009](0009-tools.md): Tools as modules that the admin switches on
+- [0010](0010-approval-and-email.md): A person can approve each tool use, and agents can send email

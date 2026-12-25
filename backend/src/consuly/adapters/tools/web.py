@@ -22,7 +22,7 @@ from uuid import UUID
 import httpx
 from pydantic import Field, TypeAdapter
 
-from consuly.adapters.tools.config import FetchModule, WebModule, matches
+from consuly.adapters.tools.config import FetchModule, Mode, WebModule, matches
 from consuly.application.ports import ToolOutput
 from consuly.domain.redaction import Json
 
@@ -170,6 +170,10 @@ class _WebTool:
     @property
     def max_uses(self) -> int:
         return self.limits.max_uses
+
+    @property
+    def needs_approval(self) -> bool:
+        return self.limits.mode is Mode.APPROVAL
 
     @property
     def policy(self) -> str:

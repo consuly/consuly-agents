@@ -8,7 +8,7 @@ Built by [Consuly](https://consuly.ai), an applied AI lab in Singapore that help
 consolidate, transform and reshape their data. **Need it deployed or adapted? [Work with us](#work-with-us).**
 
 > **Status: early.** Agents can plan, work and review through the API, with budgets, pause and stop. They
-> can read web pages if you allow it, and there is no interface yet. Tested with simulated models only.
+> can read web pages and send email if you allow it, and there is no interface yet. Tested with simulated models only.
 > See the [roadmap](docs/roadmap.md).
 
 ## Why auditable
@@ -89,10 +89,18 @@ api $url/objectives/OBJECTIVE/events
 api $url/controls -d '{"action": "pause", "scope": "all", "reason": "checking"}'
 ```
 
-Agents have no tools until you switch them on. To let workers read web pages, copy
-`config/tools.example.toml` to `config/tools.toml`, set the domains they may visit, run `make up` again, and
-register workers with `"tools": ["ping", "fetch"]`. See [ADR 0009](docs/adr/0009-tools.md) for what this protects
-against and what it does not.
+Agents have no tools until you switch them on. To let workers read web pages or send email, copy
+`config/tools.example.toml` to `config/tools.toml`. Set each tool to `approval` or `automatic`, list the domains
+and recipients, run `make up` again, and register workers with `"tools": ["fetch", "email"]`. With `approval`, a use
+waits until you answer:
+
+```sh
+api $url/approvals                                       # shows exactly what would run
+api $url/approvals/CALL -d '{"approve": false, "reason": "Too long"}'
+```
+
+[ADR 0009](docs/adr/0009-tools.md) and [ADR 0010](docs/adr/0010-approval-and-email.md) say what this protects against and
+what it does not.
 
 To see a complete run, try the [customer example](examples/customers/README.md).
 The full API is described in [docs/architecture.md](docs/architecture.md#the-api).

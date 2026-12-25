@@ -13,6 +13,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from itertools import zip_longest
@@ -71,6 +72,8 @@ MAX_EARLIER_CONTEXT = 30_000
 """The part of it that a worker gets about work that its task does not depend on."""
 MAX_TOOL_USES = 20
 """For one attempt."""
+MAX_APPROVAL_TIME = timedelta(days=1)
+"""How long a tool call waits for a person. After that it counts as refused."""
 MAX_TOOL_TEXT = 50_000
 """How many characters of one tool's answer are kept."""
 MAX_TOOL_CONTEXT = 100_000
@@ -397,6 +400,8 @@ class Run:
             # The ledger is locked since this call was logged, so parallel workers count in turn.
             if not problem and await tx.records.tool_count(objective.id, tool.name) > tool.max_uses:
                 problem = f"the limit of {tool.max_uses} uses for this objective is reached"
+            if not problem and tool.needs_approval:
+                return  # A person decides.
             decision = ToolDecision(
                 uuid4(), call.id, not problem, SYSTEM.id, problem or "within the limits"
             )
@@ -426,20 +431,28 @@ class Run:
                 return answer
 
     async def _use(self, worker: Agent, objective: Objective, use: ToolUse) -> None:
-        """Carry out one approved call. Its result and its end are saved together."""
+        """Carry out one call once it is approved. Its result and its end are saved together."""
         call = use.call
 
         def result(outcome: ToolOutcome, text: str) -> ToolResult:
             text = text if len(text) <= MAX_TOOL_TEXT else text[:MAX_TOOL_TEXT] + _CUT
             return ToolResult(uuid4(), call.id, outcome, text)
 
-        # The admin may have changed the limits since this was approved.
+        decision = use.decision
+
+        async def refuse(reason: str) -> None:
+            if decision is None:
+                refusal = ToolDecision(uuid4(), call.id, False, SYSTEM.id, reason)
+                await self._work.decide_tool_call(SYSTEM, refusal)
+            else:
+                await self._work.add_tool_result(worker.id, result(ToolOutcome.REFUSED, reason))
+
+        # The admin may have changed the limits since this was asked for.
         tool = self._tools.get(call.tool)
         arguments = _arguments(call)
         problem = tool.check(arguments) if tool else "this tool was switched off"
         if tool is None or problem:
-            refusal = result(ToolOutcome.REFUSED, problem or "")
-            await self._work.add_tool_result(worker.id, refusal)
+            await refuse(problem or "")
             return
         async with self._database.transaction() as tx:
             started = await tx.budget.started(call.id)
@@ -460,6 +473,12 @@ class Run:
             call_id=call.id,
         )
         try:
+            if decision is None:
+                decision = await self._decision(action, use)
+            if decision is None:
+                await refuse("nobody approved it in time")
+            if decision is None or not decision.approved:
+                return
             async with self._running(action, lambda: tool.slot(arguments)):
                 begun = time.monotonic()
                 error = None
@@ -486,8 +505,20 @@ class Run:
         except Stopped as stop:
             if stop.scope is not Scope.TOOL:
                 raise
-            refusal = result(ToolOutcome.REFUSED, "a person stopped this tool")
-            await self._work.add_tool_result(worker.id, refusal)
+            await refuse("a person stopped this tool")
+
+    async def _decision(self, action: Action, use: ToolUse) -> ToolDecision | None:
+        """Wait for a person, without a place at a model and without using budget.
+
+        None if nobody decided in time. Raises Stopped if this will never run.
+        """
+        while datetime.now(UTC) - use.asked_at < MAX_APPROVAL_TIME:
+            async with self._database.transaction() as tx:
+                if decision := await tx.records.tool_decision(use.call.id):
+                    return decision
+            await self._gate.check_not_stopped(action)
+            await asyncio.sleep(self._retry_seconds)
+        return None
 
     async def _ask[T](
         self,
