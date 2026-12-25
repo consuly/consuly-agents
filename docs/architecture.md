@@ -54,13 +54,15 @@ version has these limits:
 
 - One worker tries each task. If it fails, another one tries with its own model, up to three in total.
   Stopped workers are skipped.
-- An objective runs once, for at most 10 rounds of at most 10 tasks.
+- An objective runs once, for at most 10 rounds of at most 200 tasks, with at most 200 workers.
 - Agents only exchange text. They have no tools.
 - A run ends with `no_progress` after two rounds in a row without a new success. A task that succeeded
   before, with the same title and instructions, is not new.
 - A model call gets three tries, and each one counts against the budget. If our rules refuse an answer,
-  the next try says why. A call has 120 seconds and 4,096 output tokens. The reservation assumes one token per byte of prompt, so a small budget may be
-  refused although the real call would fit.
+  the next try says why. The reservation assumes one token per byte of prompt, so a small budget may
+  be refused although the real call would fit.
+- By default a call has 120 seconds and 4,096 output tokens, and each model runs 50 calls at once. The
+  models file can change this.
 - A provider that is busy or limits the rate is asked up to eight times, after the wait it asks for but
   at most about a minute. These calls were not charged, so they use no budget. A request that a provider
   refuses, for example without credit, is not repeated.
@@ -80,7 +82,9 @@ made again, and both calls appear in the ledger.
 - **DBOS** keeps its progress in the `dbos` schema of the same database. It stores what steps return and
   the errors they raise without redaction, so steps return only identifiers and outcomes, and errors
   are reduced to their type.
-- Prompts are not stored. They are built from the records, by `_context` in `application/run.py`.
+- Prompts are not stored. They are built from the records, by `_context` and `_task_context` in
+  `application/run.py`. A worker sees the results its task depends on, and a little about earlier rounds.
+  Long texts are cut and marked.
 - Events that belong to no objective, such as registering an agent, use one reserved chain.
 
 ## How actions are controlled

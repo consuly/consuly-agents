@@ -132,6 +132,16 @@ class PostgresLedger:
         )
         return [_to_event(row) for row in rows]
 
+    async def first(self, objective_id: UUID, type: str) -> Event | None:
+        rows = await self._connection.execute(
+            select(events)
+            .where(events.c.objective_id == objective_id, events.c.type == type)
+            .order_by(events.c.seq)
+            .limit(1)
+        )
+        row = rows.first()
+        return _to_event(row) if row else None
+
     async def read_runs(self) -> Sequence[Event]:
         rows = await self._connection.execute(
             select(events)

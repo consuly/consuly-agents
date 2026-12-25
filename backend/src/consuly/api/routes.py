@@ -15,7 +15,7 @@ from consuly.adapters.workflows.runner import Runner
 from consuly.application.collaboration import Collaboration
 from consuly.application.controls import Controls
 from consuly.application.queries import ObjectiveDetails, ObjectiveSummary, Queries, Verification
-from consuly.application.run import Crew
+from consuly.application.run import MAX_WORKERS, Crew
 from consuly.domain.control import Control, Scope, Target
 from consuly.domain.events import SYSTEM_CHAIN, Actor, ActorKind, Event
 from consuly.domain.models import Agent, Budget, Objective, Role
@@ -64,7 +64,7 @@ class NewObjective(Body):
 
 class NewRun(Body):
     planner: UUID
-    workers: Annotated[list[UUID], Field(min_length=1, max_length=20)]
+    workers: Annotated[list[UUID], Field(min_length=1, max_length=MAX_WORKERS)]
     reviewer: UUID
 
 

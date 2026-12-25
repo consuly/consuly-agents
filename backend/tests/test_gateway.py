@@ -79,13 +79,11 @@ class City:
 
 
 def ask(gateway: PydanticAIGateway, model: str = "m") -> Reply[City]:
-    return asyncio.run(
-        gateway.ask(model, instructions="Be brief", prompt="Hi", answer=City, max_output_tokens=50)
-    )
+    return asyncio.run(gateway.ask(model, instructions="Be brief", prompt="Hi", answer=City))
 
 
 def gateway(provider: Provider, model: Model) -> PydanticAIGateway:
-    return PydanticAIGateway({"m": ConfiguredModel(provider, model)})
+    return PydanticAIGateway({"m": ConfiguredModel(provider, model, max_output_tokens=50)})
 
 
 def test_answer_is_typed_and_reports_provider_and_unknown_cost() -> None:
@@ -130,12 +128,12 @@ def test_limit_is_never_below_the_text_and_knows_public_prices() -> None:
     }
     known = PydanticAIGateway.from_specs(specs, env)
     prompt = "漢" * 500
-    limit = known.limit("m", instructions="", prompt=prompt, answer=City, max_output_tokens=100)
-    assert limit.tokens > len(prompt.encode()) + 100
+    limit = known.limit("m", instructions="", prompt=prompt, answer=City)
+    assert limit.tokens > len(prompt.encode()) + 4096
     assert limit.cost_usd is not None
     assert limit.cost_usd > 0
     unknown = gateway(Provider.OPENAI_COMPATIBLE, TestModel())
-    limit = unknown.limit("m", instructions="", prompt="x", answer=City, max_output_tokens=100)
+    limit = unknown.limit("m", instructions="", prompt="x", answer=City)
     assert limit.cost_usd is None
 
 

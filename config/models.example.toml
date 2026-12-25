@@ -4,6 +4,12 @@
 # Agents refer to a model by its alias, the name after "models.".
 # Never put a key in this file: api_key_env is the NAME of an environment variable.
 # The model names are examples. Check your provider's current list.
+#
+# Optional for each model, with their defaults:
+#   max_parallel = 50         calls at the same time. Set what your provider account allows.
+#   max_output_tokens = 4096  a planner of 150 tasks needs about 16000, if the model allows it.
+#   max_seconds = 120         for one call. Raise it together with the output.
+# Every call reserves its maximum from the budget of the objective.
 
 [models.claude]
 provider = "anthropic"

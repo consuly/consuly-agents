@@ -56,7 +56,7 @@ def test_a_run_plans_works_and_reviews(database_urls: tuple[str, str]) -> None:
         async with team.database.transaction() as tx:
             history = await tx.records.history(team.objective.id)
             spent = await tx.budget.spent(team.objective.id)
-        assert [r.summary for r in history.reports] == ["A by model-1", "B by model-1"]
+        assert [r.summary for r in history.reports] == ["A by model-1", "B by model-2"]
         assert spent.tokens == 4 * 15
         with pytest.raises(DomainError, match="other agents"):
             await team.runner.start(
@@ -87,7 +87,7 @@ def test_failures_and_findings_reach_the_next_agents(database_urls: tuple[str, s
         assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
         second_worker = seen[2]
         assert second_worker["model"] == "model-2"
-        assert second_worker["reports"][0]["summary"] == "no luck"
+        assert second_worker["results_for_your_task"][0]["summary"] == "no luck"
         assert [f["statement"] for f in seen[3]["proposed_findings"]] == [
             "Emails differ",
             "Trust me",

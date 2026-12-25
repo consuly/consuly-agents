@@ -508,7 +508,7 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 20,
+            "maxItems": 200,
             "minItems": 1,
             "title": "Workers",
             "type": "array"

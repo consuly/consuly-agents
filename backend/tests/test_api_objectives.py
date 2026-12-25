@@ -88,7 +88,7 @@ def test_a_person_can_run_follow_and_verify_an_objective(database_urls: tuple[st
         }
         assert [r["summary"] for r in details["history"]["reports"]] == [
             "A by model-1",
-            "B by model-1",
+            "B by model-2",
         ]
         summaries = client.get("/api/objectives").json()
         assert [s["status"] for s in summaries if s["objective"]["id"] == id] == ["criteria_met"]
