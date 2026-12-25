@@ -1,7 +1,7 @@
-"""The only way out for the downloader: opens connections to the package registry, nowhere else.
+"""The only way out for the downloader: opens connections to the package registries, nowhere else.
 
 It listens on a Unix socket, because the downloader has no network. What passes is encrypted
-between pip and the registry, so this program cannot read or change it.
+between the downloader and the registry, so this program cannot read or change it.
 """
 
 import asyncio
@@ -13,7 +13,9 @@ from pathlib import Path
 from consuly.adapters.tools.web import Resolve, is_public, resolve
 
 SOCKET = Path("/run/consuly-exit/exit.sock")
-ALLOWED = frozenset({("pypi.org", 443), ("files.pythonhosted.org", 443)})
+ALLOWED = frozenset(
+    {("pypi.org", 443), ("files.pythonhosted.org", 443), ("registry.npmjs.org", 443)}
+)
 MAX_SECONDS = 300
 _REQUEST = re.compile(rb"CONNECT ([A-Za-z0-9.-]{1,253}):([0-9]{1,5}) HTTP/1\.[01]\r\n")
 

@@ -138,14 +138,25 @@ def _package(value: str) -> str:
     return package_name(value)
 
 
+def _node_package(value: str) -> str:
+    if not re.fullmatch(
+        r"(@[A-Za-z0-9~_-][A-Za-z0-9~._-]*/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*", value
+    ):
+        raise ValueError("a package is only a name, such as express or @types/node")
+    return value
+
+
 class PackagesModule(Module):
     socket: Path = Path("/run/consuly-packages/downloader.sock")
     names: tuple[Annotated[str, AfterValidator(_package)], ...] = ()
-    """What agents may ask for. What those need comes along. Empty means any package."""
+    """What agents may ask for from PyPI. What those need comes along. Empty means any package with
+    `approval`, and none with `automatic`."""
+    node_names: tuple[Annotated[str, AfterValidator(_node_package)], ...] = ()
+    """The same for npm."""
 
     @model_validator(mode="after")
     def _check(self) -> "PackagesModule":
-        if self.mode is Mode.AUTOMATIC and not self.names:
+        if self.mode is Mode.AUTOMATIC and not (self.names or self.node_names):
             raise ValueError('list the names, or use mode = "approval"')
         return self
 

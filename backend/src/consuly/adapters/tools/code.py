@@ -84,7 +84,8 @@ class Code:
     @property
     def description(self) -> str:
         packages = (
-            "Other Python packages: first use the tool 'packages'. "
+            "Other packages: first use the tool 'packages'. Node finds them "
+            "in node_modules, and their commands are on the PATH. "
             if self.downloads
             else "Nothing can be installed. "
         )
