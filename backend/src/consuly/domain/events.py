@@ -14,6 +14,9 @@ from consuly.domain.redaction import Json
 
 GENESIS_HASH = "0" * 64
 
+SYSTEM_CHAIN = UUID(int=0)
+"""Chain for events that belong to no objective, such as registering an agent."""
+
 
 class ActorKind(StrEnum):
     HUMAN = "human"

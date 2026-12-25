@@ -17,7 +17,7 @@ flowchart LR
 | Layer | Holds | May import |
 |---|---|---|
 | `domain` | Types and rules | Standard library only |
-| `application` | Use cases (*planned*) and ports | `domain` |
+| `application` | Use cases and ports | `domain` |
 | `adapters` | PostgreSQL, LLM providers | `application`, `domain` |
 | `api` | HTTP routes and wiring | Everything |
 
@@ -47,6 +47,18 @@ flowchart LR
 
 Failures are reported too, so other agents do not repeat them.
 
+## What is stored
+
+`application/collaboration.py` can already store each concept above. No agent runs yet, so only tests
+call it. Each change saves the record and its event in one transaction.
+
+- **Records** hold the text, with known secrets removed. The app can add them but not rewrite them,
+  except for the review of a finding.
+- **Events** hold identifiers and the SHA-256 of the record, never its text. The ledger cannot forget,
+  and a report may contain personal data. The database owner can erase a record and leave the chain
+  valid. A changed record no longer matches its event.
+- Events that belong to no objective, such as registering an agent, use one reserved chain.
+
 ## Rules
 
 1. **Agents collaborate only through stored records.** There are no private messages, so the
@@ -61,7 +73,7 @@ Failures are reported too, so other agents do not repeat them.
 6. **Code enforces budgets**, not prompts.
 7. **Secrets are named, not stored.** Config holds the name of an environment variable.
 
-Today, code enforces rule 3 and the default denial in rule 5, and the ledger supports rule 2.
+Today, code enforces rules 2 and 3 for stored records, and the default denial in rule 5.
 The rest must be enforced as orchestration is built.
 
 ## Decisions
