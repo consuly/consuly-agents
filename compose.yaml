@@ -37,6 +37,7 @@ services:
       CONSULY_DATABASE_URL: postgresql+psycopg://consuly_app:${CONSULY_APP_PASSWORD}@postgres/consuly
       CONSULY_PASSWORD: ${CONSULY_PASSWORD:?set it in .env, see .env.example}
       CONSULY_MODELS_FILE: /app/config/models.toml
+      CONSULY_TOOLS_FILE: /app/config/tools.toml
     # Provider keys only. The app must not receive the other passwords in .env.
     env_file:
       - path: .env.providers

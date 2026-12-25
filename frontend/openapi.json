@@ -177,6 +177,29 @@
         "title": "ControlState",
         "type": "string"
       },
+      "EnabledTool": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "max_uses": {
+            "title": "Max Uses",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "max_uses"
+        ],
+        "title": "EnabledTool",
+        "type": "object"
+      },
       "Finding": {
         "description": "A shared lesson. It is untrusted input and never grants permissions.",
         "properties": {
@@ -309,6 +332,14 @@
             },
             "title": "Tasks",
             "type": "array"
+          },
+          "tool_uses": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ToolSummary"
+            },
+            "title": "Tool Uses",
+            "type": "array"
           }
         },
         "required": [
@@ -400,6 +431,17 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
+          },
+          "tools": {
+            "default": [],
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Tools",
+            "type": "array"
           }
         },
         "required": [
@@ -818,6 +860,184 @@
         "title": "Task",
         "type": "object"
       },
+      "ToolCall": {
+        "description": "What an agent asked a tool to do. Exactly this is approved, and exactly this runs.",
+        "properties": {
+          "arguments": {
+            "title": "Arguments",
+            "type": "string"
+          },
+          "attempt_id": {
+            "format": "uuid",
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "attempt_id",
+          "tool",
+          "arguments"
+        ],
+        "title": "ToolCall",
+        "type": "object"
+      },
+      "ToolDecision": {
+        "description": "Whether a tool call may run. There is only one for each call.",
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "call_id": {
+            "format": "uuid",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "decided_by": {
+            "title": "Decided By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "call_id",
+          "approved",
+          "decided_by",
+          "reason"
+        ],
+        "title": "ToolDecision",
+        "type": "object"
+      },
+      "ToolOutcome": {
+        "enum": [
+          "succeeded",
+          "failed",
+          "refused",
+          "unknown"
+        ],
+        "title": "ToolOutcome",
+        "type": "string"
+      },
+      "ToolResult": {
+        "description": "What a tool returned. The text often comes from strangers, so it is untrusted.",
+        "properties": {
+          "call_id": {
+            "format": "uuid",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ToolOutcome"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "call_id",
+          "outcome",
+          "text"
+        ],
+        "title": "ToolResult",
+        "type": "object"
+      },
+      "ToolSummary": {
+        "description": "A tool use without its content, which can be large.",
+        "properties": {
+          "attempt_id": {
+            "format": "uuid",
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "call_id": {
+            "format": "uuid",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "attempt_id",
+          "tool",
+          "status"
+        ],
+        "title": "ToolSummary",
+        "type": "object"
+      },
+      "ToolUse": {
+        "properties": {
+          "asked_at": {
+            "format": "date-time",
+            "title": "Asked At",
+            "type": "string"
+          },
+          "call": {
+            "$ref": "#/components/schemas/ToolCall"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "call",
+          "asked_at",
+          "decision",
+          "result"
+        ],
+        "title": "ToolUse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -926,7 +1146,6 @@
         "summary": "List Agents"
       },
       "post": {
-        "description": "Agents have no tools yet.",
         "operationId": "registerAgent",
         "requestBody": {
           "content": {
@@ -961,6 +1180,51 @@
           }
         },
         "summary": "Register Agent"
+      }
+    },
+    "/api/attempts/{id}/tools": {
+      "get": {
+        "description": "What this attempt asked its tools to do, who allowed it, and what came back.",
+        "operationId": "listToolUses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ToolUse"
+                  },
+                  "title": "Response Listtooluses",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Tool Uses"
       }
     },
     "/api/controls": {
@@ -1413,6 +1677,29 @@
           }
         },
         "summary": "Verify System"
+      }
+    },
+    "/api/tools": {
+      "get": {
+        "description": "What the tools file allows. Change that file to change this list.",
+        "operationId": "listTools",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EnabledTool"
+                  },
+                  "title": "Response Listtools",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Tools"
       }
     },
     "/healthz": {

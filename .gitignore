@@ -3,6 +3,7 @@
 !.env.example
 !.env.providers.example
 config/models.toml
+config/tools.toml
 .venv/
 __pycache__/
 *.py[cod]

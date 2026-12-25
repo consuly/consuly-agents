@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -36,7 +36,14 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RequestUsage
 
 from consuly.adapters.llm.config import ModelSpec, Provider
-from consuly.application.ports import CallLimit, ModelBusy, ModelRefused, Reply
+from consuly.application.ports import (
+    CallLimit,
+    ModelBusy,
+    ModelRefused,
+    Reply,
+    Tool,
+    ToolRequest,
+)
 from consuly.domain.events import ModelUsage
 
 # Always set explicitly. Otherwise the SDKs read variables such as OPENAI_BASE_URL,
@@ -50,6 +57,8 @@ DEFAULT_BASE_URLS = {
     Provider.MOONSHOTAI: "https://api.moonshot.ai/v1",
     Provider.ZAI: "https://api.z.ai/api/paas/v4",
 }
+
+_ANSWER = "answer"
 
 
 class ModelConfigError(Exception):
@@ -121,12 +130,23 @@ class PydanticAIGateway:
         self._target(model)
         return self._slots[model]
 
-    def limit[T](self, model: str, *, instructions: str, prompt: str, answer: type[T]) -> CallLimit:
+    def limit[T](
+        self,
+        model: str,
+        *,
+        instructions: str,
+        prompt: str,
+        answer: type[T],
+        tools: Sequence[Tool] = (),
+    ) -> CallLimit:
         target = self._target(model)
         # A token is at least one byte, so this can only be too high. The margin
-        # covers what a provider adds around a tool call.
-        text = instructions + prompt + json.dumps(TypeAdapter(answer).json_schema())
-        input_tokens = len(text.encode()) + 1000
+        # covers what a provider adds around each tool.
+        offered = _definitions(answer, tools)
+        text = instructions + prompt
+        for tool in offered:
+            text += tool.name + (tool.description or "") + json.dumps(tool.parameters_json_schema)
+        input_tokens = len(text.encode()) + 1000 * len(offered)
         priced = ModelResponse(
             parts=[],
             usage=RequestUsage(input_tokens=input_tokens, output_tokens=target.max_output_tokens),
@@ -141,17 +161,15 @@ class PydanticAIGateway:
         )
 
     async def ask[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T]
+        self,
+        model: str,
+        *,
+        instructions: str,
+        prompt: str,
+        answer: type[T],
+        tools: Sequence[Tool] = (),
     ) -> Reply[T]:
         target = self._target(model)
-        adapter = TypeAdapter(answer)
-        # A tool call is the form of structured output that most providers support.
-        tool = ToolDefinition(
-            name="answer",
-            description="Give your answer.",
-            parameters_json_schema=adapter.json_schema(),
-            kind="output",
-        )
         settings = ModelSettings(max_tokens=target.max_output_tokens, max_retries=0)
         if target.extra_body:
             settings["extra_body"] = dict(target.extra_body)
@@ -162,7 +180,9 @@ class PydanticAIGateway:
                 [ModelRequest.user_text_prompt(prompt, instructions=instructions)],
                 model_settings=settings,
                 model_request_parameters=ModelRequestParameters(
-                    output_mode="tool", output_tools=[tool], allow_text_output=False
+                    output_mode="tool",
+                    output_tools=_definitions(answer, tools),
+                    allow_text_output=False,
                 ),
             )
         except (ModelRateLimitError, ModelUnavailableError) as error:
@@ -174,12 +194,19 @@ class PydanticAIGateway:
                 raise ModelBusy(type(error).__name__) from None
             raise
         value = None
+        request = None
+        forms = {_ANSWER: answer, **{tool.name: tool.arguments for tool in tools}}
+        # Only the first counts: we ask for one step at a time.
         for call in response.tool_calls:
-            if call.tool_name == tool.name:
-                try:
-                    value = adapter.validate_json(call.args_as_json_str())
-                except ValueError:
-                    value = None
+            if call.tool_name in forms:
+                adapter: TypeAdapter[Any] = TypeAdapter(forms[call.tool_name])
+                with suppress(ValueError):
+                    given = adapter.validate_json(call.args_as_json_str())
+                    if call.tool_name == _ANSWER:
+                        value = given
+                    else:
+                        arguments = adapter.dump_python(given, mode="json")
+                        request = ToolRequest(call.tool_name, arguments)
                 break
         measured = not response.usage.unmeasured_requests
         return Reply(
@@ -194,6 +221,7 @@ class PydanticAIGateway:
                 cost_usd=_cost(target.provider, response),
             ),
             cut_off=response.finish_reason == "length",
+            request=request,
         )
 
     def _target(self, model: str) -> ConfiguredModel:
@@ -201,6 +229,21 @@ class PydanticAIGateway:
             return self._models[model]
         except KeyError:
             raise ModelConfigError(f"unknown model alias '{model}'") from None
+
+
+def _definitions(answer: type, tools: Sequence[Tool]) -> list[ToolDefinition]:
+    """The answer and the tools look alike to a model: most providers support this form."""
+    forms = [(_ANSWER, "Give your answer.", answer)]
+    forms += [(tool.name, tool.description, tool.arguments) for tool in tools]
+    return [
+        ToolDefinition(
+            name=name,
+            description=description,
+            parameters_json_schema=TypeAdapter(form).json_schema(),
+            kind="output",
+        )
+        for name, description, form in forms
+    ]
 
 
 def _cost(provider: Provider, response: ModelResponse) -> Decimal | None:

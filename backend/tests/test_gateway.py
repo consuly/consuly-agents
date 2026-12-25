@@ -23,7 +23,8 @@ from consuly.adapters.llm.gateway import (
     PydanticAIGateway,
     build_model,
 )
-from consuly.application.ports import ModelBusy, ModelRefused, Reply
+from consuly.application.ports import ModelBusy, ModelRefused, Reply, ToolRequest
+from tools import FakeTool
 
 models.ALLOW_MODEL_REQUESTS = False  # no test may reach a real provider
 
@@ -117,6 +118,44 @@ def test_an_answer_in_the_wrong_form_is_no_answer_but_its_use_counts(
     result = ask(gateway(Provider.OPENAI, FunctionModel(reply)))
     assert result.value is None
     assert (result.usage.input_tokens, result.usage.output_tokens) == (5, 7)
+
+
+@pytest.mark.parametrize(
+    ("parts", "value", "request_"),
+    [
+        ([ToolCallPart("note", {"text": "hi"})], None, ToolRequest("note", {"text": "hi"})),
+        ([ToolCallPart("note", {"wrong": "hi"})], None, None),
+        ([ToolCallPart("shell", {"text": "hi"})], None, None),
+        (
+            [
+                ToolCallPart("note", {"text": "first"}),
+                ToolCallPart("answer", {"name": "Singapore", "population": 6}),
+            ],
+            None,
+            ToolRequest("note", {"text": "first"}),
+        ),
+        (
+            [ToolCallPart("answer", {"name": "Singapore", "population": 6})],
+            City("Singapore", 6),
+            None,
+        ),
+    ],
+)
+def test_a_model_can_ask_for_an_offered_tool_but_nothing_runs(
+    parts: list[ToolCallPart], value: City | None, request_: ToolRequest | None
+) -> None:
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        assert [t.name for t in info.output_tools] == ["answer", "note"]
+        assert info.output_tools[1].description == "Take a note."
+        return ModelResponse(parts=parts)
+
+    tool = FakeTool()
+    model = gateway(Provider.OPENAI, FunctionModel(reply))
+    result = asyncio.run(model.ask("m", instructions="", prompt="", answer=City, tools=[tool]))
+    assert (result.value, result.request) == (value, request_)
+    assert tool.ran == []
+    alone = model.limit("m", instructions="", prompt="", answer=City).tokens
+    assert model.limit("m", instructions="", prompt="", answer=City, tools=[tool]).tokens > alone
 
 
 def test_limit_is_never_below_the_text_and_knows_public_prices() -> None:

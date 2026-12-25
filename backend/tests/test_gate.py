@@ -22,7 +22,7 @@ from consuly.domain.control import (
     Target,
 )
 from consuly.domain.events import SYSTEM_CHAIN, Actor, ActorKind, Event, ModelUsage
-from consuly.domain.models import Attempt, DomainError
+from consuly.domain.models import Attempt, DomainError, ToolDecision
 from consuly.domain.redaction import Redactor
 from team import PERSON, SECRET, Team, objective, run
 
@@ -42,6 +42,14 @@ def call(team: Team, tokens: int = 10, attempt: Attempt | None = None) -> Action
         max_seconds=1,
         attempt_id=attempt.id if attempt else None,
     )
+
+
+async def tool_call(team: Team, attempt: Attempt, approved: bool | None = True) -> Action:
+    id = uuid4()
+    await team.work.propose_tool_call(team.worker.id, id, attempt.id, "a", {"x": 1})
+    if approved is not None:
+        await team.work.decide_tool_call(PERSON, ToolDecision(uuid4(), id, approved, "ana", ""))
+    return replace(call(team, attempt=attempt), tool="a", call_id=id)
 
 
 def usage(tokens: int | None, cost: str | None = None) -> ModelUsage:
@@ -100,9 +108,20 @@ def test_unknown_use_keeps_the_whole_reservation(database_urls: tuple[str, str])
 def test_permission_and_budget_refusals_are_recorded(database_urls: tuple[str, str]) -> None:
     async def scenario(team: Team) -> None:
         gate = Gate(team.database)
-        await gate.start(replace(call(team), tool="a"))
-        with pytest.raises(NotAllowed):
-            await gate.start(replace(call(team), tool="shell"))
+        attempt = await team.started()
+        await gate.start(await tool_call(team, attempt))
+        waiting = await tool_call(team, attempt, approved=None)
+        refused = await tool_call(team, attempt, approved=False)
+        approved = await tool_call(team, attempt)
+        for not_allowed in (
+            replace(approved, tool="shell"),
+            replace(approved, tool="b"),  # approved for another tool
+            replace(approved, call_id=uuid4()),
+            waiting,
+            refused,
+        ):
+            with pytest.raises(NotAllowed):
+                await gate.start(not_allowed)
         for too_much, message in (
             (call(team, 10_001), "tokens"),
             (replace(call(team), max_cost_usd=Decimal("1.51")), "money"),
@@ -110,7 +129,7 @@ def test_permission_and_budget_refusals_are_recorded(database_urls: tuple[str, s
         ):
             with pytest.raises(BudgetExceeded, match=message):
                 await gate.start(too_much)
-        assert types(await team.events())[-5:] == ["action.started", *["action.refused"] * 4]
+        assert types(await team.events())[-8:] == ["action.refused"] * 8
 
     run(database_urls, scenario)
 
@@ -185,7 +204,7 @@ def test_each_scope_pauses_only_what_it_covers(
     async def scenario(team: Team) -> None:
         gate = Gate(team.database)
         attempt = await team.started()
-        action = replace(call(team, attempt=attempt), tool="a")
+        action = await tool_call(team, attempt)
         ids = {
             Scope.ALL: "",
             Scope.OBJECTIVE: str(team.objective.id),

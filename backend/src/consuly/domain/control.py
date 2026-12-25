@@ -109,6 +109,8 @@ class Action:
     attempt_id: UUID | None = None
     tool: str | None = None
     """None for a model call."""
+    call_id: UUID | None = None
+    """The stored and approved request that a tool action carries out."""
 
     def __post_init__(self) -> None:
         if self.max_tokens < 0 or self.max_seconds <= 0 or (self.max_cost_usd or 0) < 0:
@@ -117,6 +119,8 @@ class Action:
             raise DomainError("a model call needs a token limit")
         if self.tool == "":
             raise DomainError("a tool needs a name")
+        if (self.tool is None) != (self.call_id is None):
+            raise DomainError("a tool action needs the call that it carries out")
 
 
 @dataclass(frozen=True, slots=True)

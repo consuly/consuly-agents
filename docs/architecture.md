@@ -10,17 +10,19 @@ flowchart LR
   APP --> DOM[domain]
   DB[adapters/db] -. implements ports .-> APP
   LLM[adapters/llm] -. implements ports .-> APP
+  T[adapters/tools] -. implements ports .-> APP
   WF[adapters/workflows] --> APP
   WF --> PG
   DB --> PG[(PostgreSQL)]
   LLM --> P[LLM providers]
+  T --> W[Public sites]
 ```
 
 | Layer | Holds | May import |
 |---|---|---|
 | `domain` | Types and rules | Standard library only |
 | `application` | Use cases and ports | `domain` |
-| `adapters` | PostgreSQL, LLM providers, durable workflows | `application`, `domain` |
+| `adapters` | PostgreSQL, LLM providers, tools, durable workflows | `application`, `domain` |
 | `api` | HTTP routes and wiring | Everything |
 
 `make check` fails when an import breaks this direction.
@@ -55,7 +57,7 @@ version has these limits:
 - One worker tries each task. If it fails, another one tries with its own model, up to three in total.
   Stopped workers are skipped.
 - An objective runs once, for at most 10 rounds of at most 200 tasks, with at most 200 workers.
-- Agents only exchange text. They have no tools.
+- Only workers have tools, and each attempt can use them 20 times.
 - A run ends with `no_progress` after two rounds in a row without a new success. A task that succeeded
   before, with the same title and instructions, is not new.
 - A model call gets three tries, and each one counts against the budget. If our rules refuse an answer,
@@ -67,8 +69,26 @@ version has these limits:
   at most about a minute. These calls were not charged, so they use no budget. A request that a provider
   refuses, for example without credit, is not repeated.
 
+## Tools
+
+The admin switches tools on in `config/tools.toml` and sets their limits ([ADR 0009](adr/0009-tools.md)).
+
+| Tool | Does | Limits in the file |
+|---|---|---|
+| `ping` | Checks whether a web address answers | `domains`, `max_uses` |
+| `fetch` | Reads a page as text | `domains`, `max_uses`, `max_bytes` |
+
+A worker's model either answers or asks for one tool. `Run._work_with_tools` stores the request, a rule
+decides, the gate starts it, and the model is asked again with the result. All of it is stored, so a
+restart goes on from there. The planner sees which tools workers have. The reviewer sees which tools a
+worker really used, from our records and not from its report.
+
+All tools of a crew should be given to all its workers: any of them may get a task that needs one.
+
+## After a crash
+
 After a crash or restart, a run continues from its last finished step. A model call that was cut off is
-made again, and both calls appear in the ledger.
+made again, and both calls appear in the ledger. A tool that must not run twice is not repeated.
 
 ## What is stored
 
@@ -111,9 +131,10 @@ Every route under `/api` needs the password. The full list is in `frontend/opena
 
 | To | Use |
 |---|---|
-| Set up | `GET /api/models`, `POST /api/agents`, `POST /api/objectives` |
+| Set up | `GET /api/models`, `GET /api/tools`, `POST /api/agents`, `POST /api/objectives` |
 | Start | `POST /api/objectives/{id}/run` |
 | Follow | `GET /api/objectives/{id}`, and `GET /api/objectives/{id}/events?after=SEQ` for what is new |
+| See tool uses | `GET /api/attempts/{id}/tools`, with the requests, decisions and results |
 | Pause, resume, stop | `POST /api/controls`. `GET /api/controls` lists what is held |
 | Check afterwards | `GET /api/objectives/{id}/verification` |
 
@@ -135,11 +156,11 @@ Agents that belong to no objective, and controls of an agent, a tool or everythi
    never grant a permission.
 5. **Tools are denied by default**, and every action follows *propose, approve, execute, reverse*.
    The model proposes an action. A rule or a person approves it. Tested code executes it, not the
-   model. The ledger records how to undo it, or that it cannot be undone. (*Planned*)
+   model. The ledger records how to undo it, or that it cannot be undone. (*The last part is planned*)
 6. **Code enforces budgets**, not prompts.
 7. **Secrets are named, not stored.** Config holds the name of an environment variable.
 
-Today, code enforces rules 2 and 3 for stored records, the default denial in rule 5, and rule 6 for
+Today, code enforces rules 2 and 3 for stored records, rule 5 except for undoing, and rule 6 for
 every action that passes the gate.
 The rest must be enforced as orchestration is built.
 

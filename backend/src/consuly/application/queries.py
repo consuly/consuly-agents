@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from consuly.application.ports import Database, History, Record
+from consuly.application.ports import Database, History, Record, ToolUse
 from consuly.domain.control import EVERYTHING, Control, ControlState, Scope, Spent, Target
 from consuly.domain.events import SYSTEM_CHAIN, Event, verify_chain
 from consuly.domain.models import Agent, DomainError, Objective, Unknown
@@ -83,6 +83,13 @@ class Queries:
                 await tx.records.history(id),
             )
 
+    async def tool_uses(self, attempt_id: UUID) -> Sequence[ToolUse]:
+        """What one attempt asked its tools to do, who approved it and what came back."""
+        async with self._database.transaction() as tx:
+            if await tx.records.attempt(attempt_id) is None:
+                raise Unknown("unknown attempt")
+            return await tx.records.tool_uses(attempt_id)
+
     async def events(self, chain: UUID, *, after: int, limit: int) -> Sequence[Event]:
         async with self._database.transaction() as tx:
             if chain != SYSTEM_CHAIN and await tx.records.objective(chain) is None:
@@ -104,6 +111,7 @@ class Queries:
                     raise Unknown("unknown objective")
                 h = await tx.records.history(chain)
                 records = [*h.tasks, *h.attempts, *h.reports, *h.findings, *h.reviews]
+                records += await tx.records.tool_records(chain)
                 records += [objective] if objective else []
         problems = []
         try:

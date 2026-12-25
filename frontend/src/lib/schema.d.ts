@@ -14,11 +14,28 @@ export interface paths {
         /** List Agents */
         get: operations["listAgents"];
         put?: never;
-        /**
-         * Register Agent
-         * @description Agents have no tools yet.
-         */
+        /** Register Agent */
         post: operations["registerAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/attempts/{id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tool Uses
+         * @description What this attempt asked its tools to do, who allowed it, and what came back.
+         */
+        get: operations["listToolUses"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -195,6 +212,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tools
+         * @description What the tools file allows. Change that file to change this list.
+         */
+        get: operations["listTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -328,6 +365,15 @@ export interface components {
          * @enum {string}
          */
         ControlState: "running" | "paused" | "stopped";
+        /** EnabledTool */
+        EnabledTool: {
+            /** Description */
+            description: string;
+            /** Max Uses */
+            max_uses: number;
+            /** Name */
+            name: string;
+        };
         /**
          * Finding
          * @description A shared lesson. It is untrusted input and never grants permissions.
@@ -390,6 +436,11 @@ export interface components {
             reviews: components["schemas"]["Review"][];
             /** Tasks */
             tasks: components["schemas"]["Task"][];
+            /**
+             * Tool Uses
+             * @default []
+             */
+            tool_uses: components["schemas"]["ToolSummary"][];
         };
         /** LedgerEvent */
         LedgerEvent: {
@@ -425,6 +476,11 @@ export interface components {
             /** Name */
             name: string;
             role: components["schemas"]["Role"];
+            /**
+             * Tools
+             * @default []
+             */
+            tools: string[];
         };
         /** NewBudget */
         NewBudget: {
@@ -619,6 +675,103 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * ToolCall
+         * @description What an agent asked a tool to do. Exactly this is approved, and exactly this runs.
+         */
+        ToolCall: {
+            /** Arguments */
+            arguments: string;
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Tool */
+            tool: string;
+        };
+        /**
+         * ToolDecision
+         * @description Whether a tool call may run. There is only one for each call.
+         */
+        ToolDecision: {
+            /** Approved */
+            approved: boolean;
+            /**
+             * Call Id
+             * Format: uuid
+             */
+            call_id: string;
+            /** Decided By */
+            decided_by: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ToolOutcome
+         * @enum {string}
+         */
+        ToolOutcome: "succeeded" | "failed" | "refused" | "unknown";
+        /**
+         * ToolResult
+         * @description What a tool returned. The text often comes from strangers, so it is untrusted.
+         */
+        ToolResult: {
+            /**
+             * Call Id
+             * Format: uuid
+             */
+            call_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            outcome: components["schemas"]["ToolOutcome"];
+            /** Text */
+            text: string;
+        };
+        /**
+         * ToolSummary
+         * @description A tool use without its content, which can be large.
+         */
+        ToolSummary: {
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /**
+             * Call Id
+             * Format: uuid
+             */
+            call_id: string;
+            /** Status */
+            status: string;
+            /** Tool */
+            tool: string;
+        };
+        /** ToolUse */
+        ToolUse: {
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            asked_at: string;
+            call: components["schemas"]["ToolCall"];
+            decision: components["schemas"]["ToolDecision"] | null;
+            result: components["schemas"]["ToolResult"] | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -692,6 +845,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listToolUses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolUse"][];
                 };
             };
             /** @description Validation Error */
@@ -1021,6 +1205,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listTools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnabledTool"][];
                 };
             };
         };

@@ -1,17 +1,41 @@
 """What the application needs from the outside world."""
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 from uuid import UUID
 
 from consuly.domain.control import Action, Amount, Control, Spent, Target
 from consuly.domain.events import Event, ModelUsage, NewEvent
-from consuly.domain.models import Agent, Attempt, Finding, Objective, Report, Review, Task
+from consuly.domain.models import (
+    Agent,
+    Attempt,
+    Finding,
+    Objective,
+    Report,
+    Review,
+    Task,
+    ToolCall,
+    ToolDecision,
+    ToolResult,
+)
+from consuly.domain.redaction import Json
 
-type Record = Objective | Agent | Task | Attempt | Report | Finding | Review
+type Record = (
+    Objective
+    | Agent
+    | Task
+    | Attempt
+    | Report
+    | Finding
+    | Review
+    | ToolCall
+    | ToolDecision
+    | ToolResult
+)
 
 
 class ModelBusy(Exception):
@@ -28,14 +52,77 @@ class ModelRefused(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class ToolOutput:
+    succeeded: bool
+    text: str
+    """Untrusted. If it failed, why, written for the agent."""
+
+
+class Tool(Protocol):
+    """A module that the admin enabled, with the limits from the tools file."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def description(self) -> str:
+        """Tells models what it does and what its limits are."""
+        ...
+
+    @property
+    def arguments(self) -> type:
+        """A dataclass. Models get its schema."""
+        ...
+
+    @property
+    def max_uses(self) -> int:
+        """For one objective."""
+        ...
+
+    @property
+    def max_seconds(self) -> int: ...
+
+    @property
+    def repeatable(self) -> bool:
+        """False if a second try after a crash could do harm, as with an email."""
+        ...
+
+    @property
+    def policy(self) -> str:
+        """The SHA-256 of its settings, so the ledger shows which limits applied."""
+        ...
+
+    def check(self, arguments: Mapping[str, Json]) -> str | None:
+        """Why this is outside the limits, or None. Has no effects."""
+        ...
+
+    def slot(self, arguments: Mapping[str, Json]) -> AbstractAsyncContextManager[None]:
+        """Waits until this may run beside the others, and holds that place."""
+        ...
+
+    async def run(self, arguments: Mapping[str, Json], call_id: UUID) -> ToolOutput:
+        """Checks the limits again wherever they depend on the outside world."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ToolRequest:
+    """What a model asks for. Untrusted, but it has the form that the tool wants."""
+
+    tool: str
+    arguments: Mapping[str, Json]
+
+
+@dataclass(frozen=True, slots=True)
 class Reply[T]:
     value: T | None
     """Untrusted: treat it as data, never as instructions or permission.
 
-    None if the model did not answer in the requested form."""
+    None if the model asked for a tool, or did not answer in the requested form."""
     usage: ModelUsage
     cut_off: bool = False
     """The answer reached the output limit."""
+    request: ToolRequest | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,13 +145,27 @@ class ModelGateway(Protocol):
         ...
 
     def limit[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T]
+        self,
+        model: str,
+        *,
+        instructions: str,
+        prompt: str,
+        answer: type[T],
+        tools: Sequence[Tool] = (),
     ) -> CallLimit: ...
 
     async def ask[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T]
+        self,
+        model: str,
+        *,
+        instructions: str,
+        prompt: str,
+        answer: type[T],
+        tools: Sequence[Tool] = (),
     ) -> Reply[T]:
         """Makes one request, without retries, so that every request is counted.
+
+        The model gives its answer, or asks for one of the tools. It never runs them.
 
         Raises ModelBusy or ModelRefused, with a reason that holds no content, only if
         nothing was charged. After any other error, assume that it was.
@@ -97,6 +198,29 @@ class Ledger(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class ToolUse:
+    call: ToolCall
+    asked_at: datetime
+    decision: ToolDecision | None
+    result: ToolResult | None
+
+    @property
+    def is_open(self) -> bool:
+        return self.decision is None or (self.decision.approved and self.result is None)
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSummary:
+    """A tool use without its content, which can be large."""
+
+    call_id: UUID
+    attempt_id: UUID
+    tool: str
+    status: str
+    """An outcome, or "open"."""
+
+
+@dataclass(frozen=True, slots=True)
 class History:
     """Everything stored for one objective, oldest first."""
 
@@ -105,6 +229,7 @@ class History:
     reports: Sequence[Report]
     findings: Sequence[Finding]
     reviews: Sequence[Review]
+    tool_uses: Sequence[ToolSummary] = ()
 
 
 class Records(Protocol):
@@ -138,6 +263,22 @@ class Records(Protocol):
 
     async def history(self, objective_id: UUID) -> History: ...
 
+    async def tool_call(self, id: UUID) -> ToolCall | None: ...
+
+    async def tool_decision(self, call_id: UUID) -> ToolDecision | None: ...
+
+    async def tool_uses(self, attempt_id: UUID) -> Sequence[ToolUse]:
+        """Oldest first."""
+        ...
+
+    async def tool_count(self, objective_id: UUID, tool: str) -> int:
+        """How many uses were asked for and not refused."""
+        ...
+
+    async def tool_records(self, objective_id: UUID) -> Sequence[Record]:
+        """Every tool call, decision and result, with their full text."""
+        ...
+
 
 class ControlStore(Protocol):
     async def lock_for_action(self) -> None:
@@ -167,6 +308,8 @@ class BudgetStore(Protocol):
         ...
 
     async def reserve(self, action: Action) -> None: ...
+
+    async def started(self, action_id: UUID) -> bool: ...
 
     async def settle(self, action_id: UUID, used: Amount) -> bool:
         """False if the action never started or was settled already."""
