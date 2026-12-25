@@ -194,7 +194,7 @@ def test_forged_files_are_not_stored(
     runner: Any, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
 ) -> None:
     answer = json.loads(forged(files=[{"path": p, "text": t} for p, t in files.items()]))
-    monkeypatch.setattr(runner, "run", lambda request, caller: answer)
+    monkeypatch.setattr(runner, "run", lambda *_: answer)
     output = use(tool(runner), program("true"))
     assert output.files == {}
 
@@ -298,7 +298,10 @@ def test_too_much_or_invalid_text_is_refused() -> None:
         ({"command": ["a"]}, 400),
         ({"files": [{"path": "a"}]}, 400),
         ({"files": None}, 400),
-        ({"command": "x" * 8_000_001}, 413),
+        ({"archives": [{"name": "a-1-py3-none-any.whl", "bytes": 1}]}, 400),
+        ({"archives": [{"name": "../a.whl", "bytes": 0}]}, 400),
+        ({"archives": [{"name": "a.whl", "bytes": -1}, {"name": "b.whl", "bytes": 1}]}, 400),
+        ({"command": "x" * 110_000_001}, 413),
     ],
 )
 def test_the_runner_does_not_trust_its_caller(

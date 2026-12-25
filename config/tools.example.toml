@@ -37,3 +37,7 @@ password_env = "SMTP_PASSWORD"  # the NAME of a variable in .env.providers, neve
 mode = "off"
 timeout_seconds = 60         # for each use, at most 300
 max_output_bytes = 20_000    # the middle of a longer output is left out
+
+[packages]  # Let workers with `code` add Python packages from PyPI. The VM still has no network.
+mode = "off"
+names = ["requests", "scikit-learn"]  # what they need comes along. [] is any, only with "approval"

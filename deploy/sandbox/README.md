@@ -24,6 +24,9 @@ Then switch it on:
 2. In `config/tools.toml`, set `[code]` to `approval` or `automatic`. Run `make up`.
 3. Register workers with `"tools": ["code"]`.
 
+For Python packages that the image does not have, also switch on `[packages]` and register the workers with
+`"tools": ["code", "packages"]`. See [ADR 0013](../../docs/adr/0013-packages.md).
+
 To run the app without a container, add your user to the group `consuly-sandbox` and sign in again. Members of the group
 can run code in VMs, but cannot change how.
 

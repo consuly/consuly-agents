@@ -22,6 +22,7 @@ from uuid import UUID, uuid4, uuid5
 from consuly.application.collaboration import Collaboration
 from consuly.application.gate import Gate
 from consuly.application.ports import (
+    PACKAGES,
     Database,
     History,
     ModelBusy,
@@ -54,6 +55,7 @@ from consuly.domain.models import (
     ReportKind,
     Review,
     Role,
+    StoredFiles,
     Task,
     ToolCall,
     ToolDecision,
@@ -765,20 +767,31 @@ def _arguments(call: ToolCall) -> dict[str, Json]:
 async def _with_files(
     tx: Transaction, objective_id: UUID, arguments: dict[str, Json]
 ) -> dict[str, Json]:
-    """The arguments with the stored files of the uses in `start_from`. Later ones win."""
-    earlier = arguments.get("start_from")
-    if not isinstance(earlier, list):
-        return arguments
-    files: dict[str, Json] = {}
-    for id in earlier:
+    """The arguments with stored files in place of the uses that they name. Raises Unknown."""
+
+    async def read(id: Json) -> StoredFiles | None:
         try:
-            stored = await tx.records.stored_files(objective_id, UUID(str(id)))
+            return await tx.records.stored_files(objective_id, UUID(str(id)))
         except ValueError:
-            stored = None
-        if stored is None:
-            raise Unknown("'start_from' names a use without stored files in this objective")
-        files |= json.loads(stored.files)
-    return {**arguments, "start_from": files}
+            return None
+
+    earlier, packages = arguments.get("start_from"), arguments.get(PACKAGES)
+    if isinstance(earlier, list):
+        files: dict[str, Json] = {}
+        for id in earlier:  # Later ones win.
+            stored = await read(id)
+            if stored is None:
+                raise Unknown("'start_from' names a use without stored files in this objective")
+            files |= json.loads(stored.files)
+        arguments = {**arguments, "start_from": files}
+    if packages and isinstance(packages, str):
+        stored = await read(packages)
+        call = await tx.records.tool_call(stored.call_id) if stored else None
+        # Other tools store files that agents wrote, and nobody approved those as packages.
+        if stored is None or call is None or call.tool != PACKAGES:
+            raise Unknown("'packages' does not name a use of that tool in this objective")
+        arguments = {**arguments, PACKAGES: json.loads(stored.files)}
+    return arguments
 
 
 def _shown(uses: Sequence[ToolUse]) -> dict[str, Json]:
@@ -820,10 +833,10 @@ def _reports(history: History, reports: Sequence[Report]) -> Json:
     tasks = {t.id: t for t in history.tasks}
     attempts = {a.id: a for a in history.attempts}
     tools: dict[UUID, list[str]] = {}
-    files: dict[UUID, dict[str, Json]] = {}
+    files: dict[UUID, dict[str, dict[str, Json]]] = {}
     for use in history.tool_uses:
-        if use.paths:  # Only the last ones: each use keeps the files that it started from.
-            files[use.attempt_id] = {str(use.call_id): use.paths}
+        if use.paths:  # Only the last of each tool: a use keeps the files that it started from.
+            files.setdefault(use.attempt_id, {})[use.tool] = {str(use.call_id): use.paths}
         tools.setdefault(use.attempt_id, []).append(f"{use.tool}: {use.status}")
     shown: list[Json] = []
     for r in reports:
@@ -835,7 +848,9 @@ def _reports(history: History, reports: Sequence[Report]) -> Json:
         if r.attempt_id in tools:
             entry["tools_used"] = tools[r.attempt_id]
         if r.attempt_id in files:
-            entry["stored_files"] = files[r.attempt_id]
+            entry["stored_files"] = {
+                id: paths for last in files[r.attempt_id].values() for id, paths in last.items()
+            }
         shown.append(entry)
     return shown
 

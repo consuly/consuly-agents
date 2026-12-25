@@ -39,7 +39,7 @@ outside it still needs a request, a decision and tested code.
 
 - A flaw in KVM, QEMU or Kata would reach the computer that also holds the app, the database and the keys. With confidential data,
   use a separate host.
-- Packages cannot be installed. The image has the common ones. Registries need a filtering proxy and a new decision.
+- The image has common packages. Others are downloaded outside the VM: see [0013](0013-packages.md).
 - A VM keeps nothing. What agents pass on is stored outside it: see [0012](0012-stored-files.md).
 - A VM needs about eight seconds to start and 220 MB, plus what the code uses. Two run at a time.
 - Kata 4.5.0 [ignores the limit for processes](https://github.com/kata-containers/kata-containers/issues/13824), so we use `nproc`, a
