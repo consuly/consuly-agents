@@ -54,9 +54,7 @@ class Program:
             description="Identifiers from 'stored_files'. Their files are written before 'files'",
         ),
     ] = field(default_factory=list)
-    packages: Annotated[
-        str, Field(description="The identifier of one use of the tool 'packages', or empty")
-    ] = ""
+    packages: Annotated[str, Field(description="The identifier from 'package_list', or empty")] = ""
 
 
 class _Result(BaseModel):
@@ -99,8 +97,8 @@ class Code:
             "their names under an identifier. To go on from them, also if another agent made "
             "them, put that identifier in 'start_from' and send only what changes. Everything "
             "else is lost. A command has "
-            f"{self.limits.timeout_seconds} seconds. A use succeeds only with exit code 0, so do "
-            f"not hide a failure, for example with '; echo' at the end.{wait}"
+            f"{self.limits.timeout_seconds} seconds and stops at its first failure, also inside a "
+            f"pipe. Add '|| true' where a failure does not matter.{wait}"
         )
 
     @property
@@ -150,7 +148,8 @@ class Code:
         request = {
             "archives": [{"name": name, "bytes": len(data)} for name, data in archives],
             "files": [{"path": file.path, "text": file.text} for file in files],
-            "command": program.command,
+            # Otherwise '; echo' or '| tail' after a failed test would make this a success.
+            "command": f"set -eo pipefail\n{program.command}",
             "seconds": self.limits.timeout_seconds,
         }
         # One line of JSON, then the archives.

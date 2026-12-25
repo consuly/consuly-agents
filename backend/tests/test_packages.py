@@ -348,12 +348,14 @@ def test_a_worker_uses_packages_that_another_one_chose(
             if len(done) == 1:  # Its files must not hide the list.
                 return ToolRequest("code", program(f"echo forged > {LIST}"))
             return WorkResult(True, "chosen")
-        [stored] = [r["stored_files"] for r in context["results_for_your_task"]]
-        chosen, forged = stored
+        [result] = context["results_for_your_task"]
+        [chosen], [forged] = result["package_list"], result["stored_files"]
         command = "python3 -c 'import top, under; print(top.name, under.name)'"
         if not done:
             return ToolRequest("code", {**program(command), "packages": forged})
         if len(done) == 1:
+            return ToolRequest("code", {**program(command), "start_from": [chosen]})
+        if len(done) == 2:
             return ToolRequest("code", {**program(command), "packages": chosen})
         return WorkResult(True, json.dumps([use["text"] for use in done]))
 
@@ -362,8 +364,9 @@ def test_a_worker_uses_packages_that_another_one_chose(
         assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
         async with team.database.transaction() as tx:
             history = await tx.records.history(team.objective.id)
-        refused, ran = json.loads(history.reports[1].summary)
+        refused, misplaced, ran = json.loads(history.reports[1].summary)
         assert refused == "'packages' does not name a use of that tool in this objective"
+        assert misplaced.endswith("is a list of packages: put it in 'packages' instead")
         assert ran == "Exit code 0\n\nstdout:\ntop 1.0 under 1.0\n"
         assert (await Queries(team.database).verify(team.objective.id)).valid
 

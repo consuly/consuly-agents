@@ -15,7 +15,8 @@ and the archives go into the VM with the next `code` request. `pip install` insi
 
 **The result is a list that never changes**, with the SHA-256 of every archive. It is stored like other files
 ([0012](0012-stored-files.md)). `code` takes its identifier in `packages`, only if the tool `packages` made it: agents could write any list
-into their own files. Whoever approves the code can read exactly what it gets.
+into their own files. Prompts call it `package_list`, and it is refused in
+`start_from`: in our first run, a model confused the two. Whoever approves the code can read exactly what it gets.
 
 **The downloader** is a container without a network, secrets or a database, because pip reads files that strangers wrote. It never
 installs or runs them: source packages are refused, since building them runs their code. The app reaches it over a Unix socket and

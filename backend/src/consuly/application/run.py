@@ -769,29 +769,38 @@ async def _with_files(
 ) -> dict[str, Json]:
     """The arguments with stored files in place of the uses that they name. Raises Unknown."""
 
-    async def read(id: Json) -> StoredFiles | None:
+    async def read(id: Json) -> tuple[StoredFiles, str] | None:
+        """The files of a use, and its tool."""
         try:
-            return await tx.records.stored_files(objective_id, UUID(str(id)))
+            stored = await tx.records.stored_files(objective_id, UUID(str(id)))
         except ValueError:
             return None
+        call = await tx.records.tool_call(stored.call_id) if stored else None
+        return (stored, call.tool) if stored and call else None
 
     earlier, packages = arguments.get("start_from"), arguments.get(PACKAGES)
     if isinstance(earlier, list):
         files: dict[str, Json] = {}
         for id in earlier:  # Later ones win.
-            stored = await read(id)
-            if stored is None:
+            found = await read(id)
+            if found is None:
                 raise Unknown("'start_from' names a use without stored files in this objective")
-            files |= json.loads(stored.files)
+            if found[1] == PACKAGES:
+                raise Unknown(f"{id} is a list of packages: put it in 'packages' instead")
+            files |= json.loads(found[0].files)
         arguments = {**arguments, "start_from": files}
     if packages and isinstance(packages, str):
-        stored = await read(packages)
-        call = await tx.records.tool_call(stored.call_id) if stored else None
+        found = await read(packages)
         # Other tools store files that agents wrote, and nobody approved those as packages.
-        if stored is None or call is None or call.tool != PACKAGES:
+        if found is None or found[1] != PACKAGES:
             raise Unknown("'packages' does not name a use of that tool in this objective")
-        arguments = {**arguments, PACKAGES: json.loads(stored.files)}
+        arguments = {**arguments, PACKAGES: json.loads(found[0].files)}
     return arguments
+
+
+def _files_name(tool: str) -> str:
+    """Two names in prompts, because `code` takes the two in different arguments."""
+    return "package_list" if tool == PACKAGES else "stored_files"
 
 
 def _shown(uses: Sequence[ToolUse]) -> dict[str, Json]:
@@ -806,7 +815,7 @@ def _shown(uses: Sequence[ToolUse]) -> dict[str, Json]:
         elif use.decision:
             entry |= {"outcome": ToolOutcome.REFUSED.value, "text": use.decision.reason}
         if use.paths:
-            entry["stored_files"] = {str(use.call.id): use.paths}
+            entry[_files_name(use.call.tool)] = {str(use.call.id): use.paths}
         shown.append(entry)
     return _shortened({"your_tool_uses": shown}, MAX_TOOL_CONTEXT)
 
@@ -848,9 +857,7 @@ def _reports(history: History, reports: Sequence[Report]) -> Json:
         if r.attempt_id in tools:
             entry["tools_used"] = tools[r.attempt_id]
         if r.attempt_id in files:
-            entry["stored_files"] = {
-                id: paths for last in files[r.attempt_id].values() for id, paths in last.items()
-            }
+            entry |= {_files_name(tool): last for tool, last in files[r.attempt_id].items()}
         shown.append(entry)
     return shown
 

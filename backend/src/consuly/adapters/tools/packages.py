@@ -139,9 +139,9 @@ class Packages:
         wait = " A person decides about each use before it runs." if self.needs_approval else ""
         return (
             "Choose Python packages from PyPI for the code tool, with everything they need. The "
-            f"list is stored as {LIST}: 'stored_files' shows its identifier, which every use of "
-            "code that needs them takes in 'packages', also by another agent. Ask for all "
-            "packages at once. Releases of the last seven days and packages without a ready-made "
+            "list is stored, and 'package_list' shows its identifier. Every use of code that needs "
+            "them takes it in 'packages', also by another agent. Ask for all packages at once. "
+            "Releases of the last seven days and packages without a ready-made "
             f"wheel are not available. A wrong version shows which ones exist.{only}{wait}"
         )
 
@@ -175,4 +175,8 @@ class Packages:
             stored = await self.downloads.resolve(_WANTED.validate_python(arguments).packages)
         except DownloadFailed as error:
             return ToolOutput(False, str(error))
-        return ToolOutput(True, f"Chosen, with everything they need:\n{stored}", {LIST: stored})
+        text = (
+            f"Chosen, with everything they need:\n{stored}\nTo use them, set 'packages' to "
+            f"{call_id} in each use of code. They are installed before the command starts."
+        )
+        return ToolOutput(True, text, {LIST: stored})
