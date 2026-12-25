@@ -1,13 +1,36 @@
-# Consuly
+# Consuly Agents: auditable AI agents that work together
 
-Consuly lets AI agents from different providers work toward one shared objective,
-and keeps a record of who did what, with which model, and at what cost.
+Consuly Agents is an open source platform where AI agents from different providers work toward
+one shared objective. Some plan, others try different approaches, and they share what they learn,
+with a record of who did what, with which model, and at what cost.
 
-Some agents plan tasks. Others try different approaches and report their results.
-What they learn is reviewed by another agent, then shared with all of them.
+Built by [Consuly](https://consuly.ai), an applied AI lab in Singapore that helps businesses
+consolidate, transform and reshape their data. **Need it deployed or adapted? [Work with us](#work-with-us).**
 
-> **Status: early foundation.** The ledger, the model gateway, and the app skeleton
-> work. Agents do not run yet. See the [roadmap](docs/roadmap.md).
+> **Status: early foundation.** The ledger, the model gateway and the app skeleton work today.
+> Agents do not run yet. See the [roadmap](docs/roadmap.md).
+
+## Why auditable
+
+When several models work on something that matters, you need to be able to show what happened.
+The foundation is built around that:
+
+- **Every event names its actor.** Model calls can also record the model, its tokens and its
+  estimated cost.
+- **Tampering is detectable.** Events are hash-chained, and the app has no permission to change or
+  delete them. The [limits](docs/adr/0004-ledger.md#limits) are documented.
+- **No agent approves its own finding.** Another agent has to review it, and a finding without
+  evidence cannot be confirmed.
+- **Secrets stay out of the record.** Known keys and common key formats are removed before storage.
+
+## What it is for
+
+You define each objective, its success criteria and its budget. These examples show the data work
+we are building toward. They do not run yet:
+
+- **Consolidate:** reconcile the same customers across several systems, and flag conflicts for a person.
+- **Transform:** turn contracts or invoices into structured records that cite their source page.
+- **Manipulate:** normalise dates, currencies and addresses without losing values silently.
 
 ## Providers
 
@@ -43,6 +66,20 @@ make test    # tests, with a disposable PostgreSQL
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and
 [docs/architecture.md](docs/architecture.md) to see how the parts fit.
 
+## Work with us
+
+The software is free to use, including commercially. If you would like experts to help, Consuly offers:
+
+- **Deployment** on your own infrastructure, with the models you choose;
+- **Custom features** and integrations with your systems;
+- **Data projects:** consolidation, transformation and manipulation that you can audit.
+
+Tell us what you want your agents to accomplish: **[sales@consuly.ai](mailto:sales@consuly.ai)**.
+For anything else, write to [info@consuly.ai](mailto:info@consuly.ai) or visit [consuly.ai](https://consuly.ai).
+
+Community help is described in [SUPPORT.md](SUPPORT.md).
+
 ## Licence
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). Copyright 2026 Consuly Pte. Ltd. and contributors. The licence covers the code,
+not the Consuly name or logo.

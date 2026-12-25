@@ -10,6 +10,14 @@ no direct push to `main`, and no bypass. GitHub does not let authors approve the
 pull requests, so approval is not required while there is only one maintainer. That is
 a known weakness: nobody else has to review the maintainer's changes.
 
+## Consuly's role
+
+[Consuly](https://consuly.ai) (Consuly Pte. Ltd.) sponsors this project and sells services around it.
+
+- Work paid for by a client follows the same public review and rules as any other contribution.
+- Paying Consuly does not buy a merge. A change must be useful to the project.
+- Client names, data and requirements never appear in issues, code or commits without permission.
+
 ## When a second maintainer joins
 
 On the same day, change `.github/rulesets/main.json` and the GitHub setting to require:

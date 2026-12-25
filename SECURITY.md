@@ -4,8 +4,11 @@
 
 Use **Report a vulnerability** in this repository's *Security* tab. Do not open a public issue.
 
+If you cannot use GitHub, write to [info@consuly.ai](mailto:info@consuly.ai) to ask for a private
+channel. Do not put details of the vulnerability in that email.
+
 Include the version, the steps to reproduce it, and the impact. We aim to reply within
-seven days. This is a volunteer project, so that is a goal and not a guarantee. We will
+seven days. That is a goal and not a guarantee. We will
 agree on a disclosure date with you and credit you unless you prefer otherwise.
 
 ## Supported versions

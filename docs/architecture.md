@@ -55,7 +55,9 @@ Failures are reported too, so other agents do not repeat them.
 3. **An agent cannot review its own finding.** Prefer a reviewer on a different model.
 4. **Model output and findings are untrusted.** They are passed to other agents as data and
    never grant a permission.
-5. **Tools are denied by default.** Risky ones need a person's approval.
+5. **Tools are denied by default**, and every action follows *propose, approve, execute, reverse*.
+   The model proposes an action. A rule or a person approves it. Tested code executes it, not the
+   model. The ledger records how to undo it, or that it cannot be undone. (*Planned*)
 6. **Code enforces budgets**, not prompts.
 7. **Secrets are named, not stored.** Config holds the name of an environment variable.
 
