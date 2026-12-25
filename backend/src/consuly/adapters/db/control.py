@@ -1,6 +1,7 @@
 """Stores pauses, stops and budget reservations."""
 
 from collections.abc import Sequence
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -8,6 +9,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Numeric,
+    Row,
     String,
     Table,
     Text,
@@ -74,10 +76,15 @@ class PostgresControls:
         rows = await self._connection.execute(
             select(controls).where(tuple_(controls.c.scope, controls.c.target).in_(wanted))
         )
-        return [
-            Control(Target(Scope(r.scope), r.target), ControlState(r.state), r.changed_by, r.reason)
-            for r in rows
-        ]
+        return [_control(row) for row in rows]
+
+    async def held(self) -> Sequence[Control]:
+        rows = await self._connection.execute(
+            select(controls)
+            .where(controls.c.state != ControlState.RUNNING.value)
+            .order_by(controls.c.changed_at)
+        )
+        return [_control(row) for row in rows]
 
     async def save(self, control: Control) -> None:
         changes = {
@@ -105,6 +112,11 @@ class PostgresControls:
         return rows.all()
 
 
+def _control(row: Row[Any]) -> Control:
+    target = Target(Scope(row.scope), row.target)
+    return Control(target, ControlState(row.state), row.changed_by, row.reason)
+
+
 class PostgresBudget:
     def __init__(self, connection: AsyncConnection) -> None:
         self._connection = connection
@@ -119,10 +131,16 @@ class PostgresBudget:
                     func.coalesce(func.sum(func.coalesce(r.used_tokens, r.reserved_tokens)), 0),
                     func.coalesce(func.sum(func.coalesce(r.used_cost_usd, r.reserved_cost_usd)), 0),
                     func.coalesce(func.sum(func.coalesce(r.used_seconds, r.reserved_seconds)), 0),
+                    func.coalesce(
+                        func.bool_and(
+                            func.coalesce(r.used_cost_usd, r.reserved_cost_usd).is_not(None)
+                        ),
+                        True,
+                    ),
                 ).where(r.objective_id == objective_id)
             )
         ).one()
-        return Spent(int(row[0]), row[1], int(row[2]))
+        return Spent(int(row[0]), row[1], int(row[2]), row[3])
 
     async def reserve(self, action: Action) -> None:
         await self._connection.execute(

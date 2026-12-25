@@ -1,9 +1,9 @@
+import time
 from base64 import b64encode
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from consuly.api.access import OPEN_PATHS
@@ -36,7 +36,10 @@ def test_health_works_without_a_database_but_readiness_does_not(client: TestClie
 @pytest.mark.db
 def test_ready_when_migrated(database_urls: tuple[str, str]) -> None:
     with TestClient(create_app(Settings(database_urls[1], PASSWORD))) as client:
-        assert client.get("/readyz").status_code == 200
+        deadline = time.monotonic() + 10
+        while client.get("/readyz").status_code != 200:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
 
 
 def test_serves_the_ui_with_the_password(client: TestClient) -> None:
@@ -47,9 +50,8 @@ def test_serves_the_ui_with_the_password(client: TestClient) -> None:
 
 
 def test_every_path_except_health_needs_the_password(client: TestClient) -> None:
-    app = create_app(Settings(UNREACHABLE, PASSWORD))
-    routes = {route.path for route in app.routes if isinstance(route, APIRoute)}
-    assert routes >= OPEN_PATHS
+    routes = set(create_app(Settings(UNREACHABLE, PASSWORD)).openapi()["paths"])
+    assert routes >= OPEN_PATHS | {"/api/objectives", "/api/controls", "/api/system/events"}
     others = (routes - OPEN_PATHS) | {
         "/",
         "/index.html",

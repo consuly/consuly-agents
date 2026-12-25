@@ -121,9 +121,22 @@ class PostgresLedger:
         lock_key = func.hashtextextended(str(objective_id), 0)
         await self._connection.execute(select(func.pg_advisory_xact_lock(lock_key)))
 
-    async def read(self, objective_id: UUID) -> Sequence[Event]:
+    async def read(
+        self, objective_id: UUID, *, after: int = 0, limit: int | None = None
+    ) -> Sequence[Event]:
         rows = await self._connection.execute(
-            select(events).where(events.c.objective_id == objective_id).order_by(events.c.seq)
+            select(events)
+            .where(events.c.objective_id == objective_id, events.c.seq > after)
+            .order_by(events.c.seq)
+            .limit(limit)
+        )
+        return [_to_event(row) for row in rows]
+
+    async def read_runs(self) -> Sequence[Event]:
+        rows = await self._connection.execute(
+            select(events)
+            .where(events.c.type.in_(["run.started", "run.ended"]))
+            .order_by(events.c.objective_id, events.c.seq)
         )
         return [_to_event(row) for row in rows]
 

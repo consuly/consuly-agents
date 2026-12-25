@@ -7,8 +7,9 @@ with a record of who did what, with which model, and at what cost.
 Built by [Consuly](https://consuly.ai), an applied AI lab in Singapore that helps businesses
 consolidate, transform and reshape their data. **Need it deployed or adapted? [Work with us](#work-with-us).**
 
-> **Status: early foundation.** The ledger, the model gateway and the app skeleton work today.
-> Agents do not run yet. See the [roadmap](docs/roadmap.md).
+> **Status: early.** Agents can plan, work and review through the API, with budgets, pause and stop. They
+> only exchange text: they have no tools and no interface yet. Tested with simulated models only.
+> See the [roadmap](docs/roadmap.md).
 
 ## Why auditable
 
@@ -57,13 +58,38 @@ Consuly is meant for supervised, short-lived deployments and listens only on its
 it from another one, open a tunnel with `ssh -L 8000:127.0.0.1:8000 your-server`. Do not expose the
 port to a network: see [ADR 0006](docs/adr/0006-access.md).
 
+### Give agents an objective
+
+Copy `config/models.example.toml` to `config/models.toml` and keep the models you use. Put their keys in
+`.env.providers`, for example `ANTHROPIC_API_KEY=...`, then run `make up` again.
+
+```sh
+api() { curl -sS -u "your-name:$CONSULY_PASSWORD" -H 'Content-Type: application/json' "$@"; }
+url=http://127.0.0.1:8000/api
+
+api $url/agents -d '{"name": "Planner", "role": "planner", "model": "claude"}'
+api $url/agents -d '{"name": "Worker", "role": "worker", "model": "claude"}'
+api $url/agents -d '{"name": "Reviewer", "role": "reviewer", "model": "claude"}'
+api $url/objectives -d '{"goal": "...", "success_criteria": ["..."],
+  "budget": {"max_cost_usd": "2", "max_tokens": 300000, "max_seconds": 1800}}'
+
+# Use the identifiers returned above.
+api $url/objectives/OBJECTIVE/run -d '{"planner": "...", "workers": ["..."], "reviewer": "..."}'
+api $url/objectives/OBJECTIVE/events
+
+# Pause everything at once. "resume" continues, and "stop" is final.
+api $url/controls -d '{"action": "pause", "scope": "all", "reason": "checking"}'
+```
+
+The full API is described in [docs/architecture.md](docs/architecture.md#the-api).
+
 ### Remove it
 
 This permanently deletes the database, including the ledger. Back it up first if you need the record.
 
 ```sh
 docker compose down --volumes   # or: podman compose down --volumes
-rm .env
+rm .env .env.providers
 ```
 
 Then revoke the provider keys you created for the test.

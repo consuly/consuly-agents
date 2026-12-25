@@ -1,7 +1,7 @@
 """ModelGateway built on Pydantic AI."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -90,6 +90,10 @@ class PydanticAIGateway:
                 for alias, spec in specs.items()
             }
         )
+
+    @property
+    def aliases(self) -> Sequence[str]:
+        return sorted(self._models)
 
     def limit[T](
         self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int

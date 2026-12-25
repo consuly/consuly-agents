@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -44,6 +44,7 @@ async def default_script(model: str, answer: type, context: dict[str, Any]) -> o
 class ScriptedModels:
     script: Script = default_script
     calls: list[tuple[str, str]] = field(default_factory=list)
+    aliases: Sequence[str] = ("plan-model", "model-1", "model-2", "review-model")
 
     def limit[T](
         self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int

@@ -4,6 +4,197 @@
  */
 
 export interface paths {
+    "/api/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Agents */
+        get: operations["listAgents"];
+        put?: never;
+        /**
+         * Register Agent
+         * @description Agents have no tools yet.
+         */
+        post: operations["registerAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/controls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Controls
+         * @description Everything that is paused or stopped now.
+         */
+        get: operations["listControls"];
+        put?: never;
+        /**
+         * Change Control
+         * @description When this returns, nothing that it covers can start any more.
+         */
+        post: operations["changeControl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Models */
+        get: operations["listModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/objectives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Objectives */
+        get: operations["listObjectives"];
+        put?: never;
+        /** Define Objective */
+        post: operations["defineObjective"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/objectives/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Objective */
+        get: operations["getObjective"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/objectives/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Objective Events */
+        get: operations["listObjectiveEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/objectives/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Objective
+         * @description Starts the agents and returns at once. An objective runs once.
+         */
+        post: operations["runObjective"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/objectives/{id}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify Objective
+         * @description Whether the events and the records are as they were written.
+         */
+        get: operations["verifyObjective"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List System Events
+         * @description Events that belong to no objective: new agents, and controls of agents, tools or all.
+         */
+        get: operations["listSystemEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verify System */
+        get: operations["verifySystem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -33,7 +224,7 @@ export interface paths {
         };
         /**
          * Readyz
-         * @description The database is reachable and migrated.
+         * @description The database is reachable and migrated, and objectives can run.
          */
         get: operations["getReadiness"];
         put?: never;
@@ -48,6 +239,134 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ActorKind
+         * @enum {string}
+         */
+        ActorKind: "human" | "agent" | "system";
+        /** Agent */
+        Agent: {
+            /**
+             * Allowed Tools
+             * @default []
+             */
+            allowed_tools: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            role: components["schemas"]["Role"];
+        };
+        /**
+         * Attempt
+         * @description One agent's try at a task. Several may exist, using different approaches.
+         */
+        Attempt: {
+            /**
+             * Agent Id
+             * Format: uuid
+             */
+            agent_id: string;
+            /** Approach */
+            approach: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
+        };
+        /**
+         * Budget
+         * @description Hard limits for one objective.
+         */
+        Budget: {
+            /** Max Cost Usd */
+            max_cost_usd: string;
+            /** Max Seconds */
+            max_seconds: number;
+            /** Max Tokens */
+            max_tokens: number;
+        };
+        /** Control */
+        Control: {
+            /** Changed By */
+            changed_by: string;
+            /** Reason */
+            reason: string;
+            state: components["schemas"]["ControlState"];
+            target: components["schemas"]["Target"];
+        };
+        /**
+         * ControlAction
+         * @enum {string}
+         */
+        ControlAction: "pause" | "resume" | "stop";
+        /** ControlChange */
+        ControlChange: {
+            action: components["schemas"]["ControlAction"];
+            /** Reason */
+            reason: string;
+            scope: components["schemas"]["Scope"];
+            /**
+             * Target
+             * @default
+             */
+            target: string;
+        };
+        /**
+         * ControlState
+         * @enum {string}
+         */
+        ControlState: "running" | "paused" | "stopped";
+        /**
+         * Finding
+         * @description A shared lesson. It is untrusted input and never grants permissions.
+         */
+        Finding: {
+            /**
+             * Author Id
+             * Format: uuid
+             */
+            author_id: string;
+            /** Evidence */
+            evidence: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Objective Id
+             * Format: uuid
+             */
+            objective_id: string;
+            /** Reviewed By */
+            reviewed_by?: string | null;
+            /** Statement */
+            statement: string;
+            /** @default proposed */
+            status: components["schemas"]["FindingStatus"];
+        };
+        /**
+         * FindingStatus
+         * @enum {string}
+         */
+        FindingStatus: "proposed" | "confirmed" | "refuted";
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
         /** Health */
         Health: {
             /**
@@ -55,6 +374,259 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "unavailable";
+        };
+        /**
+         * History
+         * @description Everything stored for one objective, oldest first.
+         */
+        History: {
+            /** Attempts */
+            attempts: components["schemas"]["Attempt"][];
+            /** Findings */
+            findings: components["schemas"]["Finding"][];
+            /** Reports */
+            reports: components["schemas"]["Report"][];
+            /** Reviews */
+            reviews: components["schemas"]["Review"][];
+            /** Tasks */
+            tasks: components["schemas"]["Task"][];
+        };
+        /** LedgerEvent */
+        LedgerEvent: {
+            /** Actor */
+            actor: string;
+            actor_kind: components["schemas"]["ActorKind"];
+            /** Hash */
+            hash: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Prev Hash */
+            prev_hash: string;
+            /** Seq */
+            seq: number;
+            /** Type */
+            type: string;
+            /** Usage */
+            usage: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** NewAgent */
+        NewAgent: {
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            role: components["schemas"]["Role"];
+        };
+        /** NewBudget */
+        NewBudget: {
+            /** Max Cost Usd */
+            max_cost_usd: number | string;
+            /** Max Seconds */
+            max_seconds: number;
+            /** Max Tokens */
+            max_tokens: number;
+        };
+        /** NewObjective */
+        NewObjective: {
+            budget: components["schemas"]["NewBudget"];
+            /**
+             * Constraints
+             * @default []
+             */
+            constraints: string[];
+            /** Goal */
+            goal: string;
+            /** Success Criteria */
+            success_criteria: string[];
+        };
+        /** NewRun */
+        NewRun: {
+            /**
+             * Planner
+             * Format: uuid
+             */
+            planner: string;
+            /**
+             * Reviewer
+             * Format: uuid
+             */
+            reviewer: string;
+            /** Workers */
+            workers: string[];
+        };
+        /** Objective */
+        Objective: {
+            budget: components["schemas"]["Budget"];
+            /**
+             * Constraints
+             * @default []
+             */
+            constraints: string[];
+            /** Goal */
+            goal: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Success Criteria */
+            success_criteria: string[];
+        };
+        /** ObjectiveDetails */
+        ObjectiveDetails: {
+            history: components["schemas"]["History"];
+            objective: components["schemas"]["Objective"];
+            spent: components["schemas"]["Spent"];
+            status: components["schemas"]["Status"];
+        };
+        /** ObjectiveSummary */
+        ObjectiveSummary: {
+            objective: components["schemas"]["Objective"];
+            status: components["schemas"]["Status"];
+        };
+        /** Report */
+        Report: {
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            kind: components["schemas"]["ReportKind"];
+            /** Summary */
+            summary: string;
+        };
+        /**
+         * ReportKind
+         * @enum {string}
+         */
+        ReportKind: "progress" | "result" | "failure";
+        /**
+         * Review
+         * @description A reviewer's comparison of the results with the success criteria.
+         */
+        Review: {
+            /** Criteria Met */
+            criteria_met: boolean;
+            /** Feedback */
+            feedback: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Objective Id
+             * Format: uuid
+             */
+            objective_id: string;
+            /**
+             * Reviewer Id
+             * Format: uuid
+             */
+            reviewer_id: string;
+        };
+        /**
+         * Role
+         * @enum {string}
+         */
+        Role: "planner" | "worker" | "reviewer";
+        /**
+         * Scope
+         * @enum {string}
+         */
+        Scope: "all" | "objective" | "agent" | "task" | "tool";
+        /**
+         * Spent
+         * @description Actual use, plus the full reservation of everything unfinished or unknown.
+         */
+        Spent: {
+            /** Cost Is Complete */
+            cost_is_complete: boolean;
+            /** Cost Usd */
+            cost_usd: string;
+            /** Seconds */
+            seconds: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * Status
+         * @enum {string}
+         */
+        Status: "not_started" | "running" | "paused" | "criteria_met" | "criteria_not_met" | "budget_spent" | "stopped" | "failed";
+        /** Target */
+        Target: {
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            scope: components["schemas"]["Scope"];
+        };
+        /** Task */
+        Task: {
+            /**
+             * Created By
+             * Format: uuid
+             */
+            created_by: string;
+            /**
+             * Depends On
+             * @default []
+             */
+            depends_on: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Instructions */
+            instructions: string;
+            /**
+             * Objective Id
+             * Format: uuid
+             */
+            objective_id: string;
+            /** Title */
+            title: string;
+        };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
+        };
+        /** Verification */
+        Verification: {
+            /** Events */
+            events: number;
+            /** Head */
+            head: string | null;
+            /** Problems */
+            problems: string[];
+            /** Valid */
+            valid: boolean;
         };
     };
     responses: never;
@@ -65,6 +637,379 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"][];
+                };
+            };
+        };
+    };
+    registerAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAgent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listControls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Control"][];
+                };
+            };
+        };
+    };
+    changeControl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControlChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+        };
+    };
+    listObjectives: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectiveSummary"][];
+                };
+            };
+        };
+    };
+    defineObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewObjective"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Objective"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectiveDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listObjectiveEvents: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerEvent"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runObjective: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verifyObjective: {
+        parameters: {
+            query?: {
+                expected_head?: string | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listSystemEvents: {
+        parameters: {
+            query?: {
+                after?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerEvent"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verifySystem: {
+        parameters: {
+            query?: {
+                expected_head?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;

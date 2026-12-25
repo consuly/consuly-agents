@@ -10,6 +10,10 @@ class DomainError(Exception):
     """A rule of the collaboration was broken."""
 
 
+class Unknown(DomainError):
+    """No such record."""
+
+
 class Role(StrEnum):
     PLANNER = "planner"
     WORKER = "worker"

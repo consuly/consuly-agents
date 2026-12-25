@@ -49,8 +49,8 @@ flowchart LR
 
 Failures are reported too, so other agents do not repeat them.
 
-`application/run.py` holds these steps, and `adapters/workflows` runs them durably with DBOS. There is no
-API to start a run yet, so only tests do. The first version has these limits:
+`application/run.py` holds these steps, and `adapters/workflows` runs them durably with DBOS. The first
+version has these limits:
 
 - One worker tries each task. If it fails, the next worker in the crew tries with its own model.
 - An objective runs once, for at most 10 rounds of at most 10 tasks.
@@ -80,16 +80,38 @@ made again, and both calls appear in the ledger.
 ## How actions are controlled
 
 `application/gate.py` is the only way for an agent to act, and `application/controls.py` is how a person
-pauses, resumes or stops work. There is no API for controls yet.
+pauses, resumes or stops work.
 
 - An action starts only if the agent may do it, nothing covering it is paused or stopped, and the
   budget covers its maximum. Its reservation and its "started" event are saved together.
-- Real use replaces the reservation when the action ends. Unknown use keeps counting in full.
+- Real use replaces the reservation when the action ends. Unknown use keeps counting in full. If a price
+  is unknown, `cost_is_complete` is false and only tokens and time limit the action.
 - The time budget counts the time that actions take, added together. A paused objective uses none.
 - After a pause is saved, no action starts. Running actions may finish and are recorded.
 - A stop is final. Stopping everything stops each existing objective; new objectives can still run.
 - The reason for a pause or stop is stored in the permanent ledger. Do not put personal data in it.
-- Controls need their own database connections, so that a pause does not queue behind busy agents.
+- Controls and the rest of the API have their own database connections, so that a pause does not queue
+  behind busy agents.
+
+## The API
+
+Every route under `/api` needs the password. The full list is in `frontend/openapi.json`.
+
+| To | Use |
+|---|---|
+| Set up | `GET /api/models`, `POST /api/agents`, `POST /api/objectives` |
+| Start | `POST /api/objectives/{id}/run` |
+| Follow | `GET /api/objectives/{id}`, and `GET /api/objectives/{id}/events?after=SEQ` for what is new |
+| Pause, resume, stop | `POST /api/controls`. `GET /api/controls` lists what is held |
+| Check afterwards | `GET /api/objectives/{id}/verification` |
+
+Verification recomputes the ledger chain, then compares each record with the fingerprint in its newest
+event. It names records that were changed, erased or added behind the application. Keep the `head` it
+returns somewhere else, and pass it back as `expected_head` to find out whether events are missing.
+An earlier head no longer matches once new events were added.
+
+Agents that belong to no objective, and controls of an agent, a tool or everything, are recorded under
+`/api/system/events`.
 
 ## Rules
 

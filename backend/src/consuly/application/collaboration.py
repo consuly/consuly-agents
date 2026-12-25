@@ -20,6 +20,7 @@ from consuly.domain.models import (
     Review,
     Role,
     Task,
+    Unknown,
 )
 from consuly.domain.records import fingerprint, redacted
 from consuly.domain.redaction import Json, Redactor
@@ -30,7 +31,7 @@ class Collaboration:
         self._database = database
         self._redactor = redactor
 
-    async def define_objective(self, person: Actor, objective: Objective) -> None:
+    async def define_objective(self, person: Actor, objective: Objective) -> Objective:
         _require_person(person)
         if objective.id == SYSTEM_CHAIN:
             raise DomainError("this identifier is reserved")
@@ -38,8 +39,9 @@ class Collaboration:
         async with self._database.transaction() as tx:
             await tx.records.add(objective)
             await _log(tx, objective.id, person, "objective.defined", objective)
+        return objective
 
-    async def register_agent(self, person: Actor, agent: Agent) -> None:
+    async def register_agent(self, person: Actor, agent: Agent) -> Agent:
         _require_person(person)
         agent = redacted(agent, self._redactor)
         async with self._database.transaction() as tx:
@@ -54,6 +56,7 @@ class Collaboration:
                 model=agent.model,
                 allowed_tools=sorted(agent.allowed_tools),
             )
+        return agent
 
     async def create_task(self, task: Task, tx: Transaction | None = None) -> None:
         task = redacted(task, self._redactor)
@@ -61,7 +64,7 @@ class Collaboration:
             planner = await _agent(tx.records, task.created_by)
             planner.require(Role.PLANNER)
             if await tx.records.objective(task.objective_id) is None:
-                raise DomainError("unknown objective")
+                raise Unknown("unknown objective")
             for id in task.depends_on:
                 if (await _task(tx.records, id)).objective_id != task.objective_id:
                     raise DomainError("a task cannot depend on another objective's task")
@@ -100,7 +103,7 @@ class Collaboration:
             agent = await _agent(tx.records, agent_id)
             attempt = await tx.records.attempt(report.attempt_id)
             if attempt is None:
-                raise DomainError("unknown attempt")
+                raise Unknown("unknown attempt")
             if attempt.agent_id != agent.id:
                 raise DomainError("an agent can only report on its own attempt")
             if any(r.kind.is_final for r in await tx.records.reports(attempt.id)):
@@ -124,7 +127,7 @@ class Collaboration:
         async with joined(self._database, tx) as tx:
             author = await _agent(tx.records, finding.author_id)
             if await tx.records.objective(finding.objective_id) is None:
-                raise DomainError("unknown objective")
+                raise Unknown("unknown objective")
             await tx.records.add(finding)
             await _log(tx, finding.objective_id, _actor(author), "finding.proposed", finding)
 
@@ -136,7 +139,7 @@ class Collaboration:
             reviewer.require(Role.REVIEWER)
             finding = await tx.records.finding(finding_id, lock=True)
             if finding is None:
-                raise DomainError("unknown finding")
+                raise Unknown("unknown finding")
             reviewed = finding.review(reviewer, confirmed=confirmed)
             await tx.records.save_review(reviewed)
             await _log(
@@ -154,7 +157,7 @@ class Collaboration:
             reviewer = await _agent(tx.records, review.reviewer_id)
             reviewer.require(Role.REVIEWER)
             if await tx.records.objective(review.objective_id) is None:
-                raise DomainError("unknown objective")
+                raise Unknown("unknown objective")
             await tx.records.add(review)
             await _log(
                 tx,
@@ -190,12 +193,12 @@ def _actor(agent: Agent) -> Actor:
 async def _agent(records: Records, id: UUID) -> Agent:
     agent = await records.agent(id)
     if agent is None:
-        raise DomainError("unknown agent")
+        raise Unknown("unknown agent")
     return agent
 
 
 async def _task(records: Records, id: UUID) -> Task:
     task = await records.task(id)
     if task is None:
-        raise DomainError("unknown task")
+        raise Unknown("unknown task")
     return task
