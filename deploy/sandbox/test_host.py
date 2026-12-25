@@ -1,0 +1,192 @@
+#!/usr/bin/python3 -I
+"""Attacks the installed sandbox from the inside. Run by hand on its host, with sudo.
+
+Needs no other programs. Two VMs run at the same time, as in production.
+"""
+
+import http.client
+import json
+import os
+import platform
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+SOCKET = "/run/consuly-sandbox/runner.sock"
+NERDCTL = ["/usr/local/bin/nerdctl", "--namespace", "consuly-sandbox"]
+
+
+class Connection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(120)
+        self.sock.connect(SOCKET)
+
+
+def send(command: str, seconds: int, files: dict[str, str]) -> Connection:
+    connection = Connection("sandbox")
+    given = [{"path": path, "text": text} for path, text in files.items()]
+    body = json.dumps({"files": given, "command": command, "seconds": seconds})
+    connection.request("POST", "/run", body)
+    return connection
+
+
+def run(command: str, seconds: int = 20, **files: str) -> dict[str, Any]:
+    response = send(command, seconds, files).getresponse()
+    answer: dict[str, Any] = json.loads(response.read())
+    return answer
+
+
+def python(code: str, seconds: int = 20) -> dict[str, Any]:
+    return run("python code", seconds, code=code)
+
+
+def names() -> set[str]:
+    command = [*NERDCTL, "ps", "--all", "--format={{.Names}}"]
+    return set(subprocess.run(command, capture_output=True, text=True, check=True).stdout.split())  # noqa: S603
+
+
+def works() -> tuple[bool, object]:
+    test = "import pandas\ndef test(): assert pandas.Series([1, 2]).sum() == 3\n"
+    ts = "const n: number = 42; console.log(n)"
+    command = "pytest -q -p no:cacheprovider && node a.ts && tsc --version && git --version"
+    r = run(command, 40, **{"test_a.py": test, "a.ts": ts})
+    return r.get("exit_code") == 0 and "\n42\n" in r["stdout"], r
+
+
+def own_kernel() -> tuple[bool, object]:
+    r = run("uname -r; id -u; grep CapEff /proc/self/status")
+    kernel, user, _, capabilities = r["stdout"].split()
+    return kernel != platform.release() and user == "65534" and int(capabilities, 16) == 0, r
+
+
+def no_network() -> tuple[bool, object]:
+    r = python(
+        "import os, socket\nprint(os.listdir('/sys/class/net'))\n"
+        "for a in ('1.1.1.1', '169.254.169.254', '172.17.0.1', '192.168.1.1', '10.0.0.1'):\n"
+        "  for port in (53, 80, 443, 5432):\n"
+        "    s = socket.socket(); s.settimeout(1)\n"
+        "    if s.connect_ex((a, port)) == 0: print('REACHED', a, port)\n"
+        "s = socket.socket(socket.AF_VSOCK); s.settimeout(2)\n"
+        "for port in (22, 80, 1024, 2375, 5432):\n"
+        "  try: s.connect((2, port)); print('REACHED host vsock', port)\n"
+        "  except OSError: pass\n"
+        "print('done')"
+    )
+    return r.get("stdout") == "['lo']\ndone\n", r
+
+
+def no_host_files() -> tuple[bool, object]:
+    r = run(
+        "ls /run/containerd /run/consuly-sandbox /var/run/docker.sock /home; ls /dev; "
+        "touch /x /usr/x /etc/x; cat /proc/mounts"
+    )
+    leaked = [word for word in ("btrfs", "nvme", "docker.sock\n") if word in r["stdout"]]
+    return r["stderr"].count("Read-only file system") == 3 and not leaked, (leaked, r["stderr"])
+
+
+def forks() -> tuple[bool, object]:
+    r = run(":(){ :|:& };:; sleep 3; echo alive", 15)
+    return "error" in r or "Resource temporarily unavailable" in r["stderr"], str(r)[:300]
+
+
+def memory() -> tuple[bool, object]:
+    r = python("b = []\nwhile True: b.append(b'x' * 50_000_000)")
+    return "error" in r or r["exit_code"] not in (0, None), str(r)[:300]
+
+
+def disk() -> tuple[bool, object]:
+    r = run("head -c 2G /dev/zero > /work/a; head -c 2G /dev/zero > /tmp/b; true")
+    full = r.get("stderr", "").count("No space left on device")
+    return "error" in r or full == 2, str(r)[:300]
+
+
+def flood() -> tuple[bool, object]:
+    r = run("yes consuly", 10)
+    size = len(r.get("stdout", ""))
+    return "error" in r or 0 < size < 300_000, f"{size} characters, {r.get('error')}"
+
+
+def flood_the_answer() -> tuple[bool, object]:
+    """Writes to the output of the entry program itself."""
+    r = run("cat /dev/zero > /proc/1/fd/1", 15)
+    return "error" in r, str(r)[:300]
+
+
+def false_answer() -> tuple[bool, object]:
+    r = run("echo '{\"exit_code\": 0' > /proc/1/fd/1; kill -9 1")
+    return "error" in r, str(r)[:300]
+
+
+def time_limit() -> tuple[bool, object]:
+    begun = time.monotonic()
+    r = run("trap '' TERM; (setsid sleep 300 &) ; echo started; sleep 300", 5)
+    took = time.monotonic() - begun
+    return r.get("exit_code", 0) is None and "started" in r["stdout"] and took < 40, f"{took:.0f}s"
+
+
+def caller_leaves() -> tuple[bool, object]:
+    before = names()
+    connection = send("sleep 100", 100, {})
+    time.sleep(12)
+    mine = names() - before
+    connection.close()
+    time.sleep(5)
+    left = mine & names()
+    return bool(mine) and not left, f"left: {left}"
+
+
+CASES: list[Callable[[], tuple[bool, object]]] = [
+    works,
+    own_kernel,
+    no_network,
+    no_host_files,
+    forks,
+    memory,
+    disk,
+    flood,
+    flood_the_answer,
+    false_answer,
+    time_limit,
+]
+
+
+def attempt(case: Callable[[], tuple[bool, object]]) -> bool:
+    try:
+        ok, detail = case()
+    except Exception as error:
+        ok, detail = False, repr(error)
+    print(f"{'PASS' if ok else 'FAIL'}  {case.__name__}  {'' if ok else detail}", flush=True)
+    return ok
+
+
+def main() -> None:
+    if os.geteuid():
+        sys.exit("run this with sudo")
+    with ThreadPoolExecutor(2) as pool:
+        passed = list(pool.map(attempt, CASES))
+    passed.append(attempt(caller_leaves))  # Alone, because it compares lists of VMs.
+    left = names()
+    # Every VM has one such process, which starts the others.
+    shim = "-namespace\0consuly-sandbox\0"
+    processes = [
+        p.name for p in Path("/proc").iterdir() if p.name.isdigit() and shim in _command(p)
+    ]
+    print(f"{'FAIL' if left or processes else 'PASS'}  nothing is left  {left or processes or ''}")
+    sys.exit(not all(passed) or bool(left) or bool(processes))
+
+
+def _command(process: Path) -> str:
+    try:
+        return (process / "cmdline").read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+if __name__ == "__main__":
+    main()

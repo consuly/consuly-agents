@@ -99,6 +99,9 @@ api $url/approvals                                       # shows exactly what wo
 api $url/approvals/CALL -d '{"approve": false, "reason": "Too long"}'
 ```
 
+Workers can also run code, each time in a new VM without a network. That needs a Linux computer with KVM and an
+installation: see [the sandbox](deploy/sandbox/README.md).
+
 [ADR 0009](docs/adr/0009-tools.md) and [ADR 0010](docs/adr/0010-approval-and-email.md) say what this protects against and
 what it does not.
 

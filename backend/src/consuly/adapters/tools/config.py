@@ -127,12 +127,20 @@ class EmailModule(Module):
         return self
 
 
+class CodeModule(Module):
+    socket: Path = Path("/run/consuly-sandbox/runner.sock")
+    timeout_seconds: int = Field(default=60, ge=1, le=300)
+    max_output_bytes: int = Field(default=20_000, ge=100, le=40_000)
+    """Of each use, stdout and stderr together. Models get it in their prompt."""
+
+
 class ToolsFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     ping: WebModule = WebModule()
     fetch: FetchModule = FetchModule()
     email: EmailModule = EmailModule()
+    code: CodeModule = CodeModule()
 
     @property
     def secrets(self) -> list[str]:

@@ -1,0 +1,16 @@
+# What agent code finds in its VM. It has no network, so everything must be in here.
+FROM docker.io/library/node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
+RUN npm install --global --ignore-scripts typescript@7.1.2
+
+FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+RUN apt-get update && apt-get install -y --no-install-recommends git libatomic1 && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/typescript /usr/local/lib/node_modules/typescript
+RUN ln -s ../lib/node_modules/typescript/bin/tsc /usr/local/bin/tsc
+COPY requirements.txt /tmp/
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /tmp/requirements.txt && rm /tmp/requirements.txt
+COPY entry.py /usr/local/lib/consuly/entry.py
+ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 65534:65534
+WORKDIR /work
+CMD ["python", "-I", "/usr/local/lib/consuly/entry.py"]

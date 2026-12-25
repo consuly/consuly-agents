@@ -1,0 +1,27 @@
+[Unit]
+Description=Runs the code of Consuly's agents in Kata VMs
+Requires=containerd.service
+After=containerd.service
+
+[Service]
+ExecStart=/usr/local/lib/consuly-sandbox/runner.py
+Restart=always
+RestartSec=5
+Environment=HOME=/var/lib/nerdctl PATH=/usr/local/bin:/usr/bin:/bin
+RuntimeDirectory=consuly-sandbox
+RuntimeDirectoryMode=0755
+# The app mounts this folder, so it must stay the same one after a restart.
+RuntimeDirectoryPreserve=yes
+
+# It controls containerd, which amounts to root. These only make mistakes harder.
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=full
+ReadWritePaths=-/etc/cni
+ProtectKernelModules=yes
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target
