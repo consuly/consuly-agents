@@ -16,13 +16,15 @@ can reach through tools.
 | Prompts are sent to the wrong server | Endpoints are always explicit; ambient variables are ignored | An allow-list of hosts |
 | Runaway cost | The maximum use of each model call is reserved before it is sent | A price for `openai-compatible` servers: only tokens and time limit them |
 | A malicious dependency | Lockfiles, seven-day cooldown, pinned actions, dependency review | A stolen release older than seven days still gets through |
-| Unauthenticated access | Only health endpoints exist; Compose listens on localhost | Authentication and authorisation |
+| Unauthenticated access | One password guards everything except health checks; Compose listens on localhost | Separate accounts and permissions, needed before any long-lived or public deployment |
+| Another website uses a signed-in browser | Changes sent from another origin are refused | |
 
 ## Conditions for the next features
 
-- **Before the first endpoint that serves data:** an accepted authentication ADR.
+- **Before the first endpoint that serves data:** an accepted authentication ADR. Done: [0006](adr/0006-access.md).
 - **Before the first tool:** an accepted ADR on permissions, approval and isolation.
-- **Before agents run unattended:** enforced budgets and a way to stop everything.
+- **Before agents run unattended:** enforced budgets and a way to stop everything. Designed in
+  [0007](adr/0007-orchestration-and-control.md), not built.
 
 ## Not covered
 
