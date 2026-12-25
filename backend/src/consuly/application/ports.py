@@ -1,27 +1,48 @@
 """What the application needs from the outside world."""
 
-from collections.abc import Sequence
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Protocol
 from uuid import UUID
 
 from consuly.domain.control import Action, Amount, Control, Spent, Target
 from consuly.domain.events import Event, ModelUsage, NewEvent
-from consuly.domain.models import Agent, Attempt, Finding, Objective, Report, Task
+from consuly.domain.models import Agent, Attempt, Finding, Objective, Report, Review, Task
+
+type Record = Objective | Agent | Task | Attempt | Report | Finding | Review
 
 
 @dataclass(frozen=True, slots=True)
-class Completion:
-    text: str
-    """Untrusted: treat it as data, never as instructions or permission."""
+class Reply[T]:
+    value: T | None
+    """Untrusted: treat it as data, never as instructions or permission.
+
+    None if the model did not answer in the requested form."""
     usage: ModelUsage
 
 
-class ModelGateway(Protocol):
-    """Talks to any configured model through its alias."""
+@dataclass(frozen=True, slots=True)
+class CallLimit:
+    """The most that a call can use."""
 
-    async def complete(self, model: str, *, instructions: str, prompt: str) -> Completion: ...
+    tokens: int
+    cost_usd: Decimal | None
+
+
+class ModelGateway(Protocol):
+    """Talks to any configured model through its alias. `answer` is a dataclass."""
+
+    def limit[T](
+        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+    ) -> CallLimit: ...
+
+    async def ask[T](
+        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+    ) -> Reply[T]:
+        """Makes one request, without retries, so that every request is counted."""
+        ...
 
 
 class Ledger(Protocol):
@@ -33,13 +54,28 @@ class Ledger(Protocol):
 
     async def append(self, event: NewEvent) -> Event: ...
 
+    async def lock(self, objective_id: UUID) -> None:
+        """Nobody else can append to this chain until the transaction ends."""
+        ...
+
     async def read(self, objective_id: UUID) -> Sequence[Event]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class History:
+    """Everything stored for one objective, oldest first."""
+
+    tasks: Sequence[Task]
+    attempts: Sequence[Attempt]
+    reports: Sequence[Report]
+    findings: Sequence[Finding]
+    reviews: Sequence[Review]
 
 
 class Records(Protocol):
     """What the agents share. Only findings change after they are stored."""
 
-    async def add(self, record: Objective | Agent | Task | Attempt | Report | Finding) -> None: ...
+    async def add(self, record: Record) -> None: ...
 
     async def objective(self, id: UUID) -> Objective | None: ...
 
@@ -58,6 +94,8 @@ class Records(Protocol):
         ...
 
     async def save_review(self, finding: Finding) -> None: ...
+
+    async def history(self, objective_id: UUID) -> History: ...
 
 
 class ControlStore(Protocol):
@@ -110,3 +148,13 @@ class Database(Protocol):
     def transaction(self) -> AbstractAsyncContextManager[Transaction]:
         """Commits at the end of the block, or rolls back if it raises."""
         ...
+
+
+@asynccontextmanager
+async def joined(database: Database, tx: Transaction | None) -> AsyncIterator[Transaction]:
+    """Take part in the caller's transaction, or open a new one."""
+    if tx is not None:
+        yield tx
+    else:
+        async with database.transaction() as new:
+            yield new

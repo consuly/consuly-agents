@@ -21,6 +21,14 @@ class BudgetExceeded(ActionRefused):
     """The action could cost more than what is left."""
 
 
+class Scope(StrEnum):
+    ALL = "all"
+    OBJECTIVE = "objective"
+    AGENT = "agent"
+    TASK = "task"
+    TOOL = "tool"
+
+
 class Paused(ActionRefused):
     """Try again after someone resumes."""
 
@@ -28,13 +36,9 @@ class Paused(ActionRefused):
 class Stopped(ActionRefused):
     """Never try again."""
 
-
-class Scope(StrEnum):
-    ALL = "all"
-    OBJECTIVE = "objective"
-    AGENT = "agent"
-    TASK = "task"
-    TOOL = "tool"
+    def __init__(self, message: str, scope: Scope) -> None:
+        super().__init__(message)
+        self.scope = scope
 
 
 class ControlState(StrEnum):
@@ -66,12 +70,15 @@ class Control:
 
 
 def check_controls(controls: Iterable[Control]) -> None:
-    """Raise if any of them forbids a new action. A stop outranks a pause."""
+    """Raise if any of them forbids a new action. A stop outranks a pause, then the widest wins."""
     held = [c for c in controls if c.state is not ControlState.RUNNING]
-    for control in sorted(held, key=lambda c: c.state is not ControlState.STOPPED):
+    widest = list(Scope).index
+    for control in sorted(
+        held, key=lambda c: (c.state is not ControlState.STOPPED, widest(c.target.scope))
+    ):
         what = f"{control.target.scope} {control.target.id}".strip()
         if control.state is ControlState.STOPPED:
-            raise Stopped(f"{what} is stopped")
+            raise Stopped(f"{what} is stopped", control.target.scope)
         raise Paused(f"{what} is paused")
 
 

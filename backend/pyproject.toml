@@ -9,6 +9,7 @@ authors = [{ name = "Consuly Pte. Ltd.", email = "info@consuly.ai" }]
 keywords = ["ai-agents", "auditability", "data-transformation", "llm", "multi-agent"]
 dependencies = [
   "alembic>=1.18",
+  "dbos>=3.8",
   "fastapi>=0.130",
   "psycopg[binary]>=3.3",
   "pydantic>=2.12",
@@ -79,5 +80,5 @@ layers = ["consuly.api", "consuly.adapters", "consuly.application", "consuly.dom
 name = "The core knows no framework or provider"
 type = "forbidden"
 source_modules = ["consuly.domain", "consuly.application"]
-forbidden_modules = ["alembic", "anthropic", "fastapi", "google", "openai", "psycopg", "pydantic_ai", "sqlalchemy", "structlog", "uvicorn"]
+forbidden_modules = ["alembic", "anthropic", "dbos", "fastapi", "google", "openai", "psycopg", "pydantic_ai", "sqlalchemy", "structlog", "uvicorn"]
 allow_indirect_imports = false

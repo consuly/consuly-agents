@@ -10,6 +10,8 @@ flowchart LR
   APP --> DOM[domain]
   DB[adapters/db] -. implements ports .-> APP
   LLM[adapters/llm] -. implements ports .-> APP
+  WF[adapters/workflows] --> APP
+  WF --> PG
   DB --> PG[(PostgreSQL)]
   LLM --> P[LLM providers]
 ```
@@ -18,7 +20,7 @@ flowchart LR
 |---|---|---|
 | `domain` | Types and rules | Standard library only |
 | `application` | Use cases and ports | `domain` |
-| `adapters` | PostgreSQL, LLM providers | `application`, `domain` |
+| `adapters` | PostgreSQL, LLM providers, durable workflows | `application`, `domain` |
 | `api` | HTTP routes and wiring | Everything |
 
 `make check` fails when an import breaks this direction.
@@ -35,7 +37,7 @@ flowchart LR
 | Finding | A lesson with evidence: proposed, then confirmed or refuted |
 | Event | A permanent ledger record of an action |
 
-## How agents work together (*planned*)
+## How agents work together
 
 1. A person defines an objective, its success criteria and its budget.
 2. A planner reads the objective and the confirmed findings, then creates tasks.
@@ -47,22 +49,38 @@ flowchart LR
 
 Failures are reported too, so other agents do not repeat them.
 
+`application/run.py` holds these steps, and `adapters/workflows` runs them durably with DBOS. There is no
+API to start a run yet, so only tests do. The first version has these limits:
+
+- One worker tries each task. If it fails, the next worker in the crew tries with its own model.
+- An objective runs once, for at most 10 rounds of at most 10 tasks.
+- Agents only exchange text. They have no tools.
+- A model call gets three tries, and each one counts against the budget. It has 120 seconds and 4,096
+  output tokens. The reservation assumes one token per byte of prompt, so a small budget may be
+  refused although the real call would fit.
+
+After a crash or restart, a run continues from its last finished step. A model call that was cut off is
+made again, and both calls appear in the ledger.
+
 ## What is stored
 
-`application/collaboration.py` can already store each concept above. No agent runs yet, so only tests
-call it. Each change saves the record and its event in one transaction.
+`application/collaboration.py` stores each concept above. Each change saves the record and its event in one transaction.
 
 - **Records** hold the text, with known secrets removed. The app can add them but not rewrite them,
   except for the review of a finding.
 - **Events** hold identifiers and the SHA-256 of the record, never its text. The ledger cannot forget,
   and a report may contain personal data. The database owner can erase a record and leave the chain
   valid. A changed record no longer matches its event.
+- **DBOS** keeps its progress in the `dbos` schema of the same database. It stores what steps return and
+  the errors they raise without redaction, so steps return only identifiers and outcomes, and errors
+  are reduced to their type.
+- Prompts are not stored. They are built from the records, by `_context` in `application/run.py`.
 - Events that belong to no objective, such as registering an agent, use one reserved chain.
 
 ## How actions are controlled
 
 `application/gate.py` is the only way for an agent to act, and `application/controls.py` is how a person
-pauses, resumes or stops work. Nothing calls them yet except tests.
+pauses, resumes or stops work. There is no API for controls yet.
 
 - An action starts only if the agent may do it, nothing covering it is paused or stopped, and the
   budget covers its maximum. Its reservation and its "started" event are saved together.

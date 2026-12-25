@@ -1,0 +1,121 @@
+"""A crew with scripted models, for tests that run whole objectives."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from consuly.adapters.db.database import PostgresDatabase
+from consuly.adapters.workflows.runner import Runner
+from consuly.application.collaboration import Collaboration
+from consuly.application.ports import CallLimit, Reply
+from consuly.application.run import (
+    Crew,
+    Plan,
+    PlannedTask,
+    ReviewResult,
+    Run,
+    WorkResult,
+)
+from consuly.domain.events import ModelUsage
+from consuly.domain.models import Agent, Budget, Role
+from consuly.domain.redaction import Redactor
+from team import PERSON, SECRET, Team, objective
+
+type Script = Callable[[str, type, dict[str, Any]], Awaitable[object]]
+"""Gets the model alias, the wanted answer and the prompt. Returns the answer, or raises."""
+
+
+async def default_script(model: str, answer: type, context: dict[str, Any]) -> object:
+    if answer is Plan:
+        return Plan((PlannedTask("A", "do A"), PlannedTask("B", "do B", (0,))))
+    if answer is WorkResult:
+        return WorkResult(True, f"{context['your_task']['title']} by {model}")
+    return ReviewResult(True, "complete")
+
+
+@dataclass
+class ScriptedModels:
+    script: Script = default_script
+    calls: list[tuple[str, str]] = field(default_factory=list)
+
+    def limit[T](
+        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+    ) -> CallLimit:
+        return CallLimit(100, Decimal("0.01"))
+
+    async def ask[T](
+        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+    ) -> Reply[T]:
+        self.calls.append((model, answer.__name__))
+        value = await self.script(model, answer, json.loads(prompt))
+        assert value is None or isinstance(value, answer)
+        return Reply(value, ModelUsage("test", model, 10, 5, Decimal("0.001")))
+
+
+@dataclass
+class CrewTeam(Team):
+    runner: Runner = field(kw_only=True)
+    models: ScriptedModels = field(kw_only=True)
+    crew: Crew = field(kw_only=True)
+
+    async def start(self) -> None:
+        await self.runner.start(PERSON, self.objective.id, self.crew)
+
+
+@asynccontextmanager
+async def crew_team(
+    url: str, models: ScriptedModels, budget: Budget | None = None
+) -> AsyncIterator[CrewTeam]:
+    engine = create_async_engine(url)
+    redactor = Redactor([SECRET])
+    database = PostgresDatabase(engine, redactor)
+    work = Collaboration(database, redactor)
+    runner = Runner(Run(database, work, models, retry_seconds=0.02), url)
+    planner = Agent(uuid4(), "planner", Role.PLANNER, "plan-model")
+    workers = [Agent(uuid4(), n, Role.WORKER, n) for n in ("model-1", "model-2")]
+    reviewer = Agent(uuid4(), "reviewer", Role.REVIEWER, "review-model")
+    goal = objective()
+    team = CrewTeam(
+        engine,
+        database,
+        work,
+        planner,
+        workers[0],
+        reviewer,
+        replace(goal, budget=budget) if budget else goal,
+        runner=runner,
+        models=models,
+        crew=Crew(planner.id, tuple(w.id for w in workers), reviewer.id),
+    )
+    await runner.open()
+    try:
+        for member in (planner, *workers, reviewer):
+            await work.register_agent(PERSON, member)
+        await work.define_objective(PERSON, team.objective)
+        yield team
+    finally:
+        await runner.close()
+        await engine.dispose()
+
+
+def run_crew(
+    urls: tuple[str, str],
+    test: Callable[[CrewTeam], Awaitable[None]],
+    script: Script = default_script,
+    budget: Budget | None = None,
+) -> None:
+    async def main() -> None:
+        async with (
+            asyncio.timeout(30),
+            crew_team(urls[1], ScriptedModels(script), budget) as team,
+        ):
+            await test(team)
+
+    asyncio.run(main())

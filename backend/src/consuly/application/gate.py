@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from consuly.application.ports import Database, Transaction
+from consuly.application.ports import Database, Transaction, joined
 from consuly.domain.control import (
     EVERYTHING,
     Action,
@@ -60,7 +60,13 @@ class Gate:
             raise refusal
 
     async def finish(
-        self, action: Action, *, seconds: int, usage: ModelUsage | None = None, failed: bool = False
+        self,
+        action: Action,
+        *,
+        seconds: int,
+        usage: ModelUsage | None = None,
+        error: str | None = None,
+        tx: Transaction | None = None,
     ) -> None:
         """Replace the reservation with real use. Allowed during a pause or after a stop.
 
@@ -71,11 +77,13 @@ class Gate:
         if usage and usage.input_tokens is not None and usage.output_tokens is not None:
             tokens = usage.input_tokens + usage.output_tokens
         amount = Amount(tokens, usage.cost_usd if usage else None, seconds)
-        async with self._database.transaction() as tx:
+        async with joined(self._database, tx) as tx:
             if not await tx.budget.settle(action.id, amount):
                 raise DomainError("this action is not running")
-            type = "action.failed" if failed else "action.finished"
-            await _log(tx, action, type, usage=usage, seconds=seconds)
+            if error is None:
+                await _log(tx, action, "action.finished", usage=usage, seconds=seconds)
+            else:
+                await _log(tx, action, "action.failed", usage=usage, seconds=seconds, error=error)
 
     async def _load(self, tx: Transaction, action: Action) -> tuple[Agent, Objective, list[Target]]:
         agent = await tx.records.agent(action.agent_id)

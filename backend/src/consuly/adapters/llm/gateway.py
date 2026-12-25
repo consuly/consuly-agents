@@ -1,12 +1,14 @@
 """ModelGateway built on Pydantic AI."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
+from pydantic import TypeAdapter
 from pydantic_ai.direct import model_request
 from pydantic_ai.messages import ModelRequest, ModelResponse
-from pydantic_ai.models import Model
+from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.deepseek import DeepSeekChatModel
 from pydantic_ai.models.google import GoogleModel
@@ -19,9 +21,12 @@ from pydantic_ai.providers.google import GoogleProvider
 from pydantic_ai.providers.moonshotai import MoonshotAIProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.zai import ZaiProvider
+from pydantic_ai.settings import ModelSettings
+from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.usage import RequestUsage
 
 from consuly.adapters.llm.config import ModelSpec, Provider
-from consuly.application.ports import Completion
+from consuly.application.ports import CallLimit, Reply
 from consuly.domain.events import ModelUsage
 
 # Always set explicitly. Otherwise the SDKs read variables such as OPENAI_BASE_URL,
@@ -86,17 +91,54 @@ class PydanticAIGateway:
             }
         )
 
-    async def complete(self, model: str, *, instructions: str, prompt: str) -> Completion:
-        try:
-            target = self._models[model]
-        except KeyError:
-            raise ModelConfigError(f"unknown model alias '{model}'") from None
-        response = await model_request(
-            target.model, [ModelRequest.user_text_prompt(prompt, instructions=instructions)]
+    def limit[T](
+        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+    ) -> CallLimit:
+        target = self._target(model)
+        # A token is at least one byte, so this can only be too high. The margin
+        # covers what a provider adds around a tool call.
+        text = instructions + prompt + json.dumps(TypeAdapter(answer).json_schema())
+        input_tokens = len(text.encode()) + 1000
+        priced = ModelResponse(
+            parts=[],
+            usage=RequestUsage(input_tokens=input_tokens, output_tokens=max_output_tokens),
+            model_name=target.model.model_name,
+            provider_name=target.model.system,
+            provider_url=target.model.base_url,
         )
+        return CallLimit(input_tokens + max_output_tokens, _cost(target.provider, priced))
+
+    async def ask[T](
+        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+    ) -> Reply[T]:
+        target = self._target(model)
+        adapter = TypeAdapter(answer)
+        # A tool call is the form of structured output that most providers support.
+        tool = ToolDefinition(
+            name="answer",
+            description="Give your answer.",
+            parameters_json_schema=adapter.json_schema(),
+            kind="output",
+        )
+        response = await model_request(
+            target.model,
+            [ModelRequest.user_text_prompt(prompt, instructions=instructions)],
+            model_settings=ModelSettings(max_tokens=max_output_tokens, max_retries=0),
+            model_request_parameters=ModelRequestParameters(
+                output_mode="tool", output_tools=[tool], allow_text_output=False
+            ),
+        )
+        value = None
+        for call in response.tool_calls:
+            if call.tool_name == tool.name:
+                try:
+                    value = adapter.validate_json(call.args_as_json_str())
+                except ValueError:
+                    value = None
+                break
         measured = not response.usage.unmeasured_requests
-        return Completion(
-            text=response.text or "",
+        return Reply(
+            value=value,
             usage=ModelUsage(
                 # The configured provider, not the SDK's: every OpenAI-compatible
                 # server would otherwise be recorded as OpenAI.
@@ -107,6 +149,12 @@ class PydanticAIGateway:
                 cost_usd=_cost(target.provider, response),
             ),
         )
+
+    def _target(self, model: str) -> ConfiguredModel:
+        try:
+            return self._models[model]
+        except KeyError:
+            raise ModelConfigError(f"unknown model alias '{model}'") from None
 
 
 def _cost(provider: Provider, response: ModelResponse) -> Decimal | None:

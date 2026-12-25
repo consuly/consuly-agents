@@ -68,9 +68,7 @@ class PostgresLedger:
         payload = cast(dict[str, Json], clean.json(event.payload))
         usage = cast(dict[str, Json], clean.json(event.usage.as_json())) if event.usage else None
 
-        # One writer per objective at a time, until the caller's transaction ends.
-        lock_key = func.hashtextextended(str(event.objective_id), 0)
-        await self._connection.execute(select(func.pg_advisory_xact_lock(lock_key)))
+        await self.lock(event.objective_id)
         last = (
             await self._connection.execute(
                 select(events.c.seq, events.c.hash)
@@ -117,6 +115,11 @@ class PostgresLedger:
             )
         )
         return stored
+
+    async def lock(self, objective_id: UUID) -> None:
+        """One writer per objective at a time, until the caller's transaction ends."""
+        lock_key = func.hashtextextended(str(objective_id), 0)
+        await self._connection.execute(select(func.pg_advisory_xact_lock(lock_key)))
 
     async def read(self, objective_id: UUID) -> Sequence[Event]:
         rows = await self._connection.execute(
