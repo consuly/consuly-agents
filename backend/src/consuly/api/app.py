@@ -82,12 +82,12 @@ def create_app(
         while True:
             if await database_ready():
                 run = Run(agents_database, Collaboration(agents_database, redactor), gateway)
-                runner = Runner(run, settings.database_url)
                 try:
+                    runner = Runner(run, settings.database_url)
                     await runner.open()
                 except Exception as error:
                     log.error("runner_not_started", error=type(error).__name__)
-                    await runner.close()
+                    await Runner.close()
                 else:
                     services.runner = runner
                     return

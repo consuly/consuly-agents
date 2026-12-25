@@ -3,6 +3,7 @@
 import tomllib
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -18,6 +19,22 @@ class Provider(StrEnum):
     OPENAI_COMPATIBLE = "openai-compatible"
 
 
+# Consuly sets these itself. Changing them would bypass the budget or the typed answer.
+RESERVED_FIELDS = frozenset(
+    {
+        "max_completion_tokens",
+        "max_tokens",
+        "messages",
+        "model",
+        "models",
+        "n",
+        "stream",
+        "tool_choice",
+        "tools",
+    }
+)
+
+
 class ModelSpec(BaseModel):
     # Unknown keys are refused, so a pasted `api_key` fails. Input values are hidden
     # because the error would otherwise print that key.
@@ -28,6 +45,9 @@ class ModelSpec(BaseModel):
     api_key_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*$")
     base_url: str | None = Field(default=None, pattern=r"^https?://")
 
+    extra_body: dict[str, Any] = Field(default_factory=dict)
+    """Fields that an openai-compatible server understands and others do not."""
+
     @model_validator(mode="after")
     def _check(self) -> "ModelSpec":
         if self.provider is Provider.OPENAI_COMPATIBLE:
@@ -35,6 +55,10 @@ class ModelSpec(BaseModel):
                 raise ValueError("openai-compatible models need a base_url")
         elif self.api_key_env is None:
             raise ValueError(f"{self.provider} models need api_key_env")
+        elif self.extra_body:
+            raise ValueError("only openai-compatible models can have an extra_body")
+        if reserved := RESERVED_FIELDS & self.extra_body.keys():
+            raise ValueError(f"extra_body cannot set {', '.join(sorted(reserved))}")
         return self
 
 

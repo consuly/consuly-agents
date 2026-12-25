@@ -2,8 +2,9 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any
 
 from pydantic import TypeAdapter
 from pydantic_ai.direct import model_request
@@ -74,6 +75,7 @@ def build_model(alias: str, spec: ModelSpec, env: Mapping[str, str]) -> Model:
 class ConfiguredModel:
     provider: Provider
     model: Model
+    extra_body: Mapping[str, Any] = field(default_factory=dict)
 
 
 class PydanticAIGateway:
@@ -86,7 +88,9 @@ class PydanticAIGateway:
     ) -> "PydanticAIGateway":
         return cls(
             {
-                alias: ConfiguredModel(spec.provider, build_model(alias, spec, env))
+                alias: ConfiguredModel(
+                    spec.provider, build_model(alias, spec, env), spec.extra_body
+                )
                 for alias, spec in specs.items()
             }
         )
@@ -124,10 +128,13 @@ class PydanticAIGateway:
             parameters_json_schema=adapter.json_schema(),
             kind="output",
         )
+        settings = ModelSettings(max_tokens=max_output_tokens, max_retries=0)
+        if target.extra_body:
+            settings["extra_body"] = dict(target.extra_body)
         response = await model_request(
             target.model,
             [ModelRequest.user_text_prompt(prompt, instructions=instructions)],
-            model_settings=ModelSettings(max_tokens=max_output_tokens, max_retries=0),
+            model_settings=settings,
             model_request_parameters=ModelRequestParameters(
                 output_mode="tool", output_tools=[tool], allow_text_output=False
             ),

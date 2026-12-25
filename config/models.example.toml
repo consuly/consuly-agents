@@ -1,5 +1,5 @@
-# Copy to config/models.toml and keep the models you use. Put their keys in .env.providers, for
-# example ANTHROPIC_API_KEY=... on its own line, then run `make up` again.
+# Copy to config/models.toml and keep the models you use. Put their keys in .env.providers,
+# see .env.providers.example, then run `make up` again.
 #
 # Agents refer to a model by its alias, the name after "models.".
 # Never put a key in this file: api_key_env is the NAME of an environment variable.
@@ -41,7 +41,8 @@ model = "your-glm-model"
 api_key_env = "ZAI_API_KEY"
 
 # Ollama, vLLM, llama.cpp, OpenRouter or any other OpenAI-compatible server.
-# api_key_env is optional here.
+# api_key_env is optional here. An extra_body table adds fields to each request, see
+# models.openrouter.example.toml.
 [models.local]
 provider = "openai-compatible"
 model = "qwen3"
