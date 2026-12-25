@@ -1,0 +1,15 @@
+# Only what the image needs, so secrets can never be copied in.
+*
+!LICENSE
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/README.md
+!backend/src
+!frontend
+frontend/node_modules
+frontend/.svelte-kit
+frontend/build
+frontend/test-results
+frontend/playwright-report
+**/__pycache__
+**/.env*

@@ -1,0 +1,55 @@
+# Consuly and its database. Copy .env.example to .env, then run `make up`,
+# which builds the consuly:local image first.
+name: consuly
+
+services:
+  postgres:
+    image: docker.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?copy .env.example to .env}
+      OWNER_PASSWORD: ${CONSULY_OWNER_PASSWORD:?copy .env.example to .env}
+      APP_PASSWORD: ${CONSULY_APP_PASSWORD:?copy .env.example to .env}
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro,z
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "consuly_app", "-d", "consuly"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # Runs once with the owner role. The app itself never sees that password.
+  migrate:
+    image: consuly:local
+    command: ["python", "-m", "consuly.adapters.db.migrate"]
+    environment:
+      CONSULY_OWNER_DATABASE_URL: postgresql+psycopg://consuly_owner:${CONSULY_OWNER_PASSWORD}@postgres/consuly
+    depends_on:
+      postgres: { condition: service_healthy }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  app:
+    image: consuly:local
+    environment:
+      CONSULY_DATABASE_URL: postgresql+psycopg://consuly_app:${CONSULY_APP_PASSWORD}@postgres/consuly
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    ports:
+      # Local only: there is no authentication yet. See docs/threat-model.md.
+      - "127.0.0.1:${CONSULY_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/readyz', timeout=4)"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  postgres:
