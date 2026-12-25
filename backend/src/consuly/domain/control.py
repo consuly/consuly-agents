@@ -1,0 +1,126 @@
+"""Rules that decide whether an agent's action may start. See docs/adr/0007."""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
+from uuid import UUID
+
+from consuly.domain.models import Budget, DomainError
+
+
+class ActionRefused(DomainError):
+    """The action did not start."""
+
+
+class NotAllowed(ActionRefused):
+    """The agent has no permission for this tool."""
+
+
+class BudgetExceeded(ActionRefused):
+    """The action could cost more than what is left."""
+
+
+class Paused(ActionRefused):
+    """Try again after someone resumes."""
+
+
+class Stopped(ActionRefused):
+    """Never try again."""
+
+
+class Scope(StrEnum):
+    ALL = "all"
+    OBJECTIVE = "objective"
+    AGENT = "agent"
+    TASK = "task"
+    TOOL = "tool"
+
+
+class ControlState(StrEnum):
+    RUNNING = "running"
+    PAUSED = "paused"
+    STOPPED = "stopped"
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    scope: Scope
+    id: str = ""
+    """An identifier or a tool name. Empty only for everything."""
+
+    def __post_init__(self) -> None:
+        if (self.scope is Scope.ALL) != (self.id == ""):
+            raise DomainError("name what to control, except for everything")
+
+
+EVERYTHING = Target(Scope.ALL)
+
+
+@dataclass(frozen=True, slots=True)
+class Control:
+    target: Target
+    state: ControlState
+    changed_by: str
+    reason: str
+
+
+def check_controls(controls: Iterable[Control]) -> None:
+    """Raise if any of them forbids a new action. A stop outranks a pause."""
+    held = [c for c in controls if c.state is not ControlState.RUNNING]
+    for control in sorted(held, key=lambda c: c.state is not ControlState.STOPPED):
+        what = f"{control.target.scope} {control.target.id}".strip()
+        if control.state is ControlState.STOPPED:
+            raise Stopped(f"{what} is stopped")
+        raise Paused(f"{what} is paused")
+
+
+@dataclass(frozen=True, slots=True)
+class Amount:
+    """What an action may use at most, or did use. None means unknown."""
+
+    tokens: int | None
+    cost_usd: Decimal | None
+    seconds: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    """One try at a model call or a tool call. A repeated try gets a new identifier."""
+
+    id: UUID
+    objective_id: UUID
+    agent_id: UUID
+    max_tokens: int
+    max_seconds: int
+    max_cost_usd: Decimal | None = None
+    """None when the price is unknown. The token limit still applies."""
+    attempt_id: UUID | None = None
+    tool: str | None = None
+    """None for a model call."""
+
+    def __post_init__(self) -> None:
+        if self.max_tokens < 0 or self.max_seconds <= 0 or (self.max_cost_usd or 0) < 0:
+            raise DomainError("an action needs a time limit, and limits cannot be negative")
+        if self.tool is None and self.max_tokens == 0:
+            raise DomainError("a model call needs a token limit")
+        if self.tool == "":
+            raise DomainError("a tool needs a name")
+
+
+@dataclass(frozen=True, slots=True)
+class Spent:
+    """Actual use, plus the full reservation of everything unfinished or unknown."""
+
+    tokens: int
+    cost_usd: Decimal
+    seconds: int
+
+
+def check_budget(budget: Budget, spent: Spent, action: Action) -> None:
+    if spent.tokens + action.max_tokens > budget.max_tokens:
+        raise BudgetExceeded("not enough tokens left")
+    if spent.cost_usd + (action.max_cost_usd or 0) > budget.max_cost_usd:
+        raise BudgetExceeded("not enough money left")
+    if spent.seconds + action.max_seconds > budget.max_seconds:
+        raise BudgetExceeded("not enough time left")

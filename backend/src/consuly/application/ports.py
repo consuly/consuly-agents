@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
+from consuly.domain.control import Action, Amount, Control, Spent, Target
 from consuly.domain.events import Event, ModelUsage, NewEvent
 from consuly.domain.models import Agent, Attempt, Finding, Objective, Report, Task
 
@@ -59,6 +60,36 @@ class Records(Protocol):
     async def save_review(self, finding: Finding) -> None: ...
 
 
+class ControlStore(Protocol):
+    async def lock_for_action(self) -> None:
+        """Shared: many actions can start together, but no control can change meanwhile."""
+        ...
+
+    async def lock_for_change(self) -> None:
+        """Exclusive: waits for actions that are starting, and holds back new ones."""
+        ...
+
+    async def read(self, targets: Sequence[Target]) -> Sequence[Control]:
+        """Targets that were never controlled are left out."""
+        ...
+
+    async def save(self, control: Control) -> None: ...
+
+    async def objectives_not_stopped(self) -> Sequence[UUID]: ...
+
+
+class BudgetStore(Protocol):
+    async def spent(self, objective_id: UUID) -> Spent:
+        """Also makes other reservations for this objective wait until the transaction ends."""
+        ...
+
+    async def reserve(self, action: Action) -> None: ...
+
+    async def settle(self, action_id: UUID, used: Amount) -> bool:
+        """False if the action never started or was settled already."""
+        ...
+
+
 class Transaction(Protocol):
     """Records and events that are saved together or not at all."""
 
@@ -67,6 +98,12 @@ class Transaction(Protocol):
 
     @property
     def ledger(self) -> Ledger: ...
+
+    @property
+    def controls(self) -> ControlStore: ...
+
+    @property
+    def budget(self) -> BudgetStore: ...
 
 
 class Database(Protocol):
