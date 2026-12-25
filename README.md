@@ -43,15 +43,30 @@ Configuration is tested offline. Calls to live providers have not been tested ye
 You need `make`, plus Docker or Podman with Compose.
 
 ```sh
-cp .env.example .env   # then set the three passwords
+cp .env.example .env   # then set the four passwords
 make up                # http://127.0.0.1:8000
 ```
 
 With Podman, run `make up CONTAINER_ENGINE=podman`. If your Compose provider asks for the API
 socket, start it with `systemctl --user start podman.socket`.
 
-There is no authentication yet, so Consuly listens only on your own machine.
-Do not expose it to a network.
+Sign in with your name and the `CONSULY_PASSWORD` from `.env`. In a script, use
+`curl -u "your-name" http://127.0.0.1:8000/` and enter the password when asked.
+
+Consuly is meant for supervised, short-lived deployments and listens only on its own machine. To use
+it from another one, open a tunnel with `ssh -L 8000:127.0.0.1:8000 your-server`. Do not expose the
+port to a network: see [ADR 0006](docs/adr/0006-access.md).
+
+### Remove it
+
+This permanently deletes the database, including the ledger. Back it up first if you need the record.
+
+```sh
+docker compose down --volumes   # or: podman compose down --volumes
+rm .env
+```
+
+Then revoke the provider keys you created for the test.
 
 ## Develop
 

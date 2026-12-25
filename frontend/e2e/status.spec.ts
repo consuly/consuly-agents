@@ -18,3 +18,10 @@ test('shows that the server is ready, without console errors', async ({ page }) 
 	);
 	expect(errors).toEqual([]);
 });
+
+test('shows nothing without the password', async ({ browser }) => {
+	const context = await browser.newContext({ httpCredentials: undefined });
+	const response = await context.request.get('/');
+	expect(response.status()).toBe(401);
+	await context.close();
+});
