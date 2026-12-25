@@ -28,15 +28,25 @@
 	<button onclick={check} disabled={status === 'checking'}>Check again</button>
 </main>
 
+<footer>
+	Built by <a href="https://consuly.ai">Consuly</a> ·
+	<a href="https://consuly.ai/contact/">Get expert help</a>
+</footer>
+
 <style>
 	:global(:root) {
 		color-scheme: light dark;
 		font-family: system-ui, sans-serif;
 	}
 
-	main {
+	main,
+	footer {
 		max-width: 40rem;
 		margin: 4rem auto;
 		padding: 0 1rem;
+	}
+
+	footer {
+		font-size: 0.875rem;
 	}
 </style>

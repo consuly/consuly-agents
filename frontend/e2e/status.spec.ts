@@ -8,5 +8,13 @@ test('shows that the server is ready, without console errors', async ({ page }) 
 	await page.goto('/');
 
 	await expect(page.getByRole('status')).toHaveText('The server and its database are ready.');
+	await expect(page.getByRole('link', { name: 'Consuly' })).toHaveAttribute(
+		'href',
+		'https://consuly.ai'
+	);
+	await expect(page.getByRole('link', { name: 'Get expert help' })).toHaveAttribute(
+		'href',
+		'https://consuly.ai/contact/'
+	);
 	expect(errors).toEqual([]);
 });
