@@ -1,0 +1,11 @@
+# Architecture decision records
+
+An ADR explains one decision so that nobody has to guess later. Copy the format of an
+existing one, take the next number, and open it as part of your pull request. Do not rewrite
+an accepted ADR: add a new one that replaces it, and update the old status.
+
+- [0001](0001-modular-monolith.md): One application with enforced layers
+- [0002](0002-model-providers.md): Reach model providers through Pydantic AI
+- [0003](0003-postgres-and-dbos.md): PostgreSQL for everything, DBOS for durable runs
+- [0004](0004-ledger.md): An append-only, hash-chained ledger
+- [0005](0005-dependencies-and-licences.md): Dependency and licence policy

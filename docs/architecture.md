@@ -1,0 +1,67 @@
+# Architecture
+
+Consuly is one Python application that serves an API and a Svelte interface, with one
+PostgreSQL database. Items marked *planned* are designed but not built.
+
+```mermaid
+flowchart LR
+  UI[Svelte UI] --> API[api]
+  API --> APP[application]
+  APP --> DOM[domain]
+  DB[adapters/db] -. implements ports .-> APP
+  LLM[adapters/llm] -. implements ports .-> APP
+  DB --> PG[(PostgreSQL)]
+  LLM --> P[LLM providers]
+```
+
+| Layer | Holds | May import |
+|---|---|---|
+| `domain` | Types and rules | Standard library only |
+| `application` | Use cases (*planned*) and ports | `domain` |
+| `adapters` | PostgreSQL, LLM providers | `application`, `domain` |
+| `api` | HTTP routes and wiring | Everything |
+
+`make check` fails when an import breaks this direction.
+
+## Concepts
+
+| Concept | Meaning |
+|---|---|
+| Objective | A goal with success criteria, constraints and a budget |
+| Agent | A role (planner, worker or reviewer), a model alias, and its allowed tools |
+| Task | Work created by a planner. It may depend on other tasks |
+| Attempt | One agent's try at a task, with a stated approach. A task can have several |
+| Report | Progress, a result or a failure from an attempt |
+| Finding | A lesson with evidence: proposed, then confirmed or refuted |
+| Event | A permanent ledger record of an action |
+
+## How agents work together (*planned*)
+
+1. A person defines an objective, its success criteria and its budget.
+2. A planner reads the objective and the confirmed findings, then creates tasks.
+3. Workers attempt tasks. Several may try the same task using different models or approaches.
+4. Workers report progress and propose findings, with evidence.
+5. A reviewer compares the attempts with the success criteria, and confirms or refutes findings.
+6. The planner uses the results to adjust the tasks. This repeats until the criteria are met,
+   the budget is spent, or a person stops it.
+
+Failures are reported too, so other agents do not repeat them.
+
+## Rules
+
+1. **Agents collaborate only through stored records.** There are no private messages, so the
+   whole collaboration can be audited.
+2. **Every state change writes an event in the same transaction.**
+3. **An agent cannot review its own finding.** Prefer a reviewer on a different model.
+4. **Model output and findings are untrusted.** They are passed to other agents as data and
+   never grant a permission.
+5. **Tools are denied by default.** Risky ones need a person's approval.
+6. **Code enforces budgets**, not prompts.
+7. **Secrets are named, not stored.** Config holds the name of an environment variable.
+
+Today, code enforces rule 3 and the default denial in rule 5, and the ledger supports rule 2.
+The rest must be enforced as orchestration is built.
+
+## Decisions
+
+See the [ADRs](adr/).
