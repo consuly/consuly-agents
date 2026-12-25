@@ -1,6 +1,7 @@
 # Only what the image needs, so secrets can never be copied in.
 *
 !LICENSE
+!NOTICE
 !backend/pyproject.toml
 !backend/uv.lock
 !backend/README.md

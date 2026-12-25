@@ -5,6 +5,8 @@ description = "Accountable collaboration between AI agents running on any LLM pr
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13"
+authors = [{ name = "Consuly Pte. Ltd.", email = "info@consuly.ai" }]
+keywords = ["ai-agents", "auditability", "data-transformation", "llm", "multi-agent"]
 dependencies = [
   "alembic>=1.18",
   "fastapi>=0.130",
@@ -15,6 +17,11 @@ dependencies = [
   "structlog>=25.5",
   "uvicorn>=0.40",
 ]
+
+[project.urls]
+Homepage = "https://consuly.ai"
+Repository = "https://github.com/consuly/consuly-agents"
+Issues = "https://github.com/consuly/consuly-agents/issues"
 
 [dependency-groups]
 dev = [

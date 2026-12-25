@@ -20,7 +20,7 @@ RUN uv sync --frozen --no-dev --no-editable
 FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 COPY --from=backend /app/venv /app/venv
 COPY --from=frontend /src/build /app/ui
-COPY LICENSE /app/LICENSE
+COPY LICENSE NOTICE /app/
 ENV PATH=/app/venv/bin:$PATH PYTHONUNBUFFERED=1 CONSULY_STATIC_DIR=/app/ui
 WORKDIR /app
 USER 10001:10001
