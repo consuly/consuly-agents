@@ -83,7 +83,7 @@ jobs:
           package-manager-cache: false
       - name: Create throwaway passwords
         run: |
-          for name in POSTGRES_ADMIN_PASSWORD CONSULY_OWNER_PASSWORD CONSULY_APP_PASSWORD; do
+          for name in POSTGRES_ADMIN_PASSWORD CONSULY_OWNER_PASSWORD CONSULY_APP_PASSWORD CONSULY_PASSWORD; do
             echo "$name=$(openssl rand -hex 24)"
           done > .env
       - run: make up
