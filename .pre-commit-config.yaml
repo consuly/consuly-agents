@@ -1,0 +1,25 @@
+# Local hooks only: every tool comes from our lockfiles.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --project backend --frozen ruff format
+        language: system
+        types: [python]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --project backend --frozen ruff check
+        language: system
+        types: [python]
+      - id: prettier
+        name: prettier
+        entry: pnpm --dir frontend exec prettier --check .
+        language: system
+        files: ^frontend/
+        pass_filenames: false
+      - id: conventional-title
+        name: conventional commit title
+        entry: scripts/check-title.sh
+        language: system
+        stages: [commit-msg]
