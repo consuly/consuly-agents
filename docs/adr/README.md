@@ -9,3 +9,5 @@ an accepted ADR: add a new one that replaces it, and update the old status.
 - [0003](0003-postgres-and-dbos.md): PostgreSQL for everything, DBOS for durable runs
 - [0004](0004-ledger.md): An append-only, hash-chained ledger
 - [0005](0005-dependencies-and-licences.md): Dependency and licence policy
+- [0006](0006-access.md): One shared password for short-lived deployments
+- [0007](0007-orchestration-and-control.md): One gate for every agent action, with pause and stop

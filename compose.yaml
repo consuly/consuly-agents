@@ -35,10 +35,11 @@ services:
     image: consuly:local
     environment:
       CONSULY_DATABASE_URL: postgresql+psycopg://consuly_app:${CONSULY_APP_PASSWORD}@postgres/consuly
+      CONSULY_PASSWORD: ${CONSULY_PASSWORD:?set it in .env, see .env.example}
     depends_on:
       migrate: { condition: service_completed_successfully }
     ports:
-      # Local only: there is no authentication yet. See docs/threat-model.md.
+      # Local only: the password would cross a network unencrypted. See docs/adr/0006-access.md.
       - "127.0.0.1:${CONSULY_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/readyz', timeout=4)"]
