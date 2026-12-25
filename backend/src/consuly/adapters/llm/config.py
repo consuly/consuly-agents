@@ -1,0 +1,48 @@
+"""Reads the models file. See config/models.example.toml."""
+
+import tomllib
+from enum import StrEnum
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class Provider(StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GOOGLE = "google"
+    DEEPSEEK = "deepseek"
+    ALIBABA = "alibaba"
+    MOONSHOTAI = "moonshotai"
+    ZAI = "zai"
+    OPENAI_COMPATIBLE = "openai-compatible"
+
+
+class ModelSpec(BaseModel):
+    # Unknown keys are refused, so a pasted `api_key` fails. Input values are hidden
+    # because the error would otherwise print that key.
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    provider: Provider
+    model: str = Field(min_length=1)
+    api_key_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*$")
+    base_url: str | None = Field(default=None, pattern=r"^https?://")
+
+    @model_validator(mode="after")
+    def _check(self) -> "ModelSpec":
+        if self.provider is Provider.OPENAI_COMPATIBLE:
+            if self.base_url is None:
+                raise ValueError("openai-compatible models need a base_url")
+        elif self.api_key_env is None:
+            raise ValueError(f"{self.provider} models need api_key_env")
+        return self
+
+
+class ModelsFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    models: dict[str, ModelSpec]
+
+
+def load_models(path: Path) -> dict[str, ModelSpec]:
+    return ModelsFile.model_validate(tomllib.loads(path.read_text("utf-8"))).models

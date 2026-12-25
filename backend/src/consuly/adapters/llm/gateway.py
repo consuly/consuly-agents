@@ -1,0 +1,119 @@
+"""ModelGateway built on Pydantic AI."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from decimal import Decimal
+
+from pydantic_ai.direct import model_request
+from pydantic_ai.messages import ModelRequest, ModelResponse
+from pydantic_ai.models import Model
+from pydantic_ai.models.anthropic import AnthropicModel
+from pydantic_ai.models.deepseek import DeepSeekChatModel
+from pydantic_ai.models.google import GoogleModel
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.zai import ZaiModel
+from pydantic_ai.providers.alibaba import AlibabaProvider
+from pydantic_ai.providers.anthropic import AnthropicProvider
+from pydantic_ai.providers.deepseek import DeepSeekProvider
+from pydantic_ai.providers.google import GoogleProvider
+from pydantic_ai.providers.moonshotai import MoonshotAIProvider
+from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic_ai.providers.zai import ZaiProvider
+
+from consuly.adapters.llm.config import ModelSpec, Provider
+from consuly.application.ports import Completion
+from consuly.domain.events import ModelUsage
+
+# Always set explicitly. Otherwise the SDKs read variables such as OPENAI_BASE_URL,
+# and an unrelated setting on the host could send prompts to another server.
+DEFAULT_BASE_URLS = {
+    Provider.ANTHROPIC: "https://api.anthropic.com",
+    Provider.OPENAI: "https://api.openai.com/v1",
+    Provider.GOOGLE: "https://generativelanguage.googleapis.com",
+    Provider.DEEPSEEK: "https://api.deepseek.com",
+    Provider.ALIBABA: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    Provider.MOONSHOTAI: "https://api.moonshot.ai/v1",
+    Provider.ZAI: "https://api.z.ai/api/paas/v4",
+}
+
+
+class ModelConfigError(Exception):
+    """The models file and the environment do not match."""
+
+
+def build_model(alias: str, spec: ModelSpec, env: Mapping[str, str]) -> Model:
+    key = env.get(spec.api_key_env, "") if spec.api_key_env else "not-needed"
+    if not key:
+        raise ModelConfigError(f"model '{alias}' needs the variable {spec.api_key_env}")
+    url = spec.base_url or DEFAULT_BASE_URLS[spec.provider]
+    match spec.provider:
+        case Provider.ANTHROPIC:
+            return AnthropicModel(spec.model, provider=AnthropicProvider(api_key=key, base_url=url))
+        case Provider.GOOGLE:
+            return GoogleModel(spec.model, provider=GoogleProvider(api_key=key, base_url=url))
+        case Provider.DEEPSEEK:
+            deepseek = DeepSeekProvider(api_key=key, base_url=url)
+            return DeepSeekChatModel(spec.model, provider=deepseek)
+        case Provider.ALIBABA:
+            return OpenAIChatModel(spec.model, provider=AlibabaProvider(api_key=key, base_url=url))
+        case Provider.MOONSHOTAI:
+            moonshot = MoonshotAIProvider(api_key=key, base_url=url)
+            return OpenAIChatModel(spec.model, provider=moonshot)
+        case Provider.ZAI:
+            return ZaiModel(spec.model, provider=ZaiProvider(api_key=key, base_url=url))
+        case Provider.OPENAI | Provider.OPENAI_COMPATIBLE:
+            return OpenAIChatModel(spec.model, provider=OpenAIProvider(api_key=key, base_url=url))
+
+
+@dataclass(frozen=True, slots=True)
+class ConfiguredModel:
+    provider: Provider
+    model: Model
+
+
+class PydanticAIGateway:
+    def __init__(self, models: Mapping[str, ConfiguredModel]) -> None:
+        self._models = models
+
+    @classmethod
+    def from_specs(
+        cls, specs: Mapping[str, ModelSpec], env: Mapping[str, str]
+    ) -> "PydanticAIGateway":
+        return cls(
+            {
+                alias: ConfiguredModel(spec.provider, build_model(alias, spec, env))
+                for alias, spec in specs.items()
+            }
+        )
+
+    async def complete(self, model: str, *, instructions: str, prompt: str) -> Completion:
+        try:
+            target = self._models[model]
+        except KeyError:
+            raise ModelConfigError(f"unknown model alias '{model}'") from None
+        response = await model_request(
+            target.model, [ModelRequest.user_text_prompt(prompt, instructions=instructions)]
+        )
+        measured = not response.usage.unmeasured_requests
+        return Completion(
+            text=response.text or "",
+            usage=ModelUsage(
+                # The configured provider, not the SDK's: every OpenAI-compatible
+                # server would otherwise be recorded as OpenAI.
+                provider=target.provider.value,
+                model=response.model_name or target.model.model_name,
+                input_tokens=response.usage.input_tokens if measured else None,
+                output_tokens=response.usage.output_tokens if measured else None,
+                cost_usd=_cost(target.provider, response),
+            ),
+        )
+
+
+def _cost(provider: Provider, response: ModelResponse) -> Decimal | None:
+    """An estimate from public prices, or None when the price is unknown."""
+    if provider is Provider.OPENAI_COMPATIBLE:
+        return None  # We cannot know what this server charges.
+    try:
+        return response.cost().total_price
+    except (LookupError, ValueError):
+        return None

@@ -1,0 +1,47 @@
+# Copy to config/models.toml and keep the models you use.
+#
+# Agents refer to a model by its alias, the name after "models.".
+# Never put a key in this file: api_key_env is the NAME of an environment variable.
+# The model names are examples. Check your provider's current list.
+
+[models.claude]
+provider = "anthropic"
+model = "claude-opus-5-6"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[models.gpt]
+provider = "openai"
+model = "your-openai-model"
+api_key_env = "OPENAI_API_KEY"
+
+[models.gemini]
+provider = "google"
+model = "your-gemini-model"
+api_key_env = "GEMINI_API_KEY"
+
+[models.deepseek]
+provider = "deepseek"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[models.qwen]
+provider = "alibaba"
+model = "qwen-max"
+api_key_env = "ALIBABA_API_KEY"
+
+[models.kimi]
+provider = "moonshotai"
+model = "your-kimi-model"
+api_key_env = "MOONSHOTAI_API_KEY"
+
+[models.glm]
+provider = "zai"
+model = "your-glm-model"
+api_key_env = "ZAI_API_KEY"
+
+# Ollama, vLLM, llama.cpp, OpenRouter or any other OpenAI-compatible server.
+# api_key_env is optional here.
+[models.local]
+provider = "openai-compatible"
+model = "qwen3"
+base_url = "http://localhost:11434/v1"

@@ -1,0 +1,75 @@
+[project]
+name = "consuly"
+version = "0.1.0"
+description = "Accountable collaboration between AI agents running on any LLM provider"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.13"
+dependencies = [
+  "alembic>=1.18",
+  "fastapi>=0.130",
+  "psycopg[binary]>=3.3",
+  "pydantic>=2.12",
+  "pydantic-ai-slim[anthropic,google,openai]>=2.70",
+  "sqlalchemy[asyncio]>=2.0.45",
+  "structlog>=25.5",
+  "uvicorn>=0.40",
+]
+
+[dependency-groups]
+dev = [
+  "httpx>=0.28",
+  "import-linter>=2.9",
+  "mypy>=1.19",
+  "pre-commit>=4.5",
+  "pytest>=9.0",
+  "ruff>=0.15",
+  "zizmor>=1.20",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/consuly"]
+
+[tool.uv]
+# Supply-chain cooldown: ignore releases younger than a week (ADR 0005).
+exclude-newer = "7 days"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PT"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+strict = true
+packages = ["consuly"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --import-mode=importlib"
+markers = ["db: needs PostgreSQL (CONSULY_TEST_DATABASE_URL)"]
+
+[tool.importlinter]
+root_package = "consuly"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Dependencies point inwards"
+type = "layers"
+layers = ["consuly.api", "consuly.adapters", "consuly.application", "consuly.domain"]
+
+[[tool.importlinter.contracts]]
+name = "The core knows no framework or provider"
+type = "forbidden"
+source_modules = ["consuly.domain", "consuly.application"]
+forbidden_modules = ["alembic", "anthropic", "fastapi", "google", "openai", "psycopg", "pydantic_ai", "sqlalchemy", "structlog", "uvicorn"]
+allow_indirect_imports = false
