@@ -27,7 +27,7 @@ The foundation is built around that:
 ## What it is for
 
 You define each objective, its success criteria and its budget. These examples show the data work
-we are building toward. They do not run yet:
+we are building toward. Only the first has an [example](examples/customers/README.md) so far:
 
 - **Consolidate:** reconcile the same customers across several systems, and flag conflicts for a person.
 - **Transform:** turn contracts or invoices into structured records that cite their source page.
@@ -37,7 +37,8 @@ we are building toward. They do not run yet:
 
 OpenAI, Anthropic (Claude), Google (Gemini), DeepSeek, Alibaba (Qwen), Moonshot (Kimi),
 Z.ai (GLM), and any OpenAI-compatible server such as Ollama, vLLM or OpenRouter.
-Configuration is tested offline. Calls to live providers have not been tested yet.
+Tested live through OpenRouter only, with DeepSeek and Claude Haiku. The other configurations are
+tested offline.
 
 ## Run it
 
@@ -60,16 +61,23 @@ port to a network: see [ADR 0006](docs/adr/0006-access.md).
 
 ### Give agents an objective
 
-Copy `config/models.example.toml` to `config/models.toml` and keep the models you use. Put their keys in
-`.env.providers`, for example `ANTHROPIC_API_KEY=...`, then run `make up` again.
+Choose the models and add their keys, then run `make up` again. With one OpenRouter key:
+
+```sh
+cp config/models.openrouter.example.toml config/models.toml
+cp .env.providers.example .env.providers && chmod 600 .env.providers   # then add the key
+```
+
+For direct providers, start from `config/models.example.toml` instead and keep the models you use. The
+commands below use the alias `haiku`.
 
 ```sh
 api() { curl -sS -u "your-name:$CONSULY_PASSWORD" -H 'Content-Type: application/json' "$@"; }
 url=http://127.0.0.1:8000/api
 
-api $url/agents -d '{"name": "Planner", "role": "planner", "model": "claude"}'
-api $url/agents -d '{"name": "Worker", "role": "worker", "model": "claude"}'
-api $url/agents -d '{"name": "Reviewer", "role": "reviewer", "model": "claude"}'
+api $url/agents -d '{"name": "Planner", "role": "planner", "model": "haiku"}'
+api $url/agents -d '{"name": "Worker", "role": "worker", "model": "haiku"}'
+api $url/agents -d '{"name": "Reviewer", "role": "reviewer", "model": "haiku"}'
 api $url/objectives -d '{"goal": "...", "success_criteria": ["..."],
   "budget": {"max_cost_usd": "2", "max_tokens": 300000, "max_seconds": 1800}}'
 
@@ -81,6 +89,7 @@ api $url/objectives/OBJECTIVE/events
 api $url/controls -d '{"action": "pause", "scope": "all", "reason": "checking"}'
 ```
 
+To see a complete run, try the [customer example](examples/customers/README.md).
 The full API is described in [docs/architecture.md](docs/architecture.md#the-api).
 
 ### Remove it

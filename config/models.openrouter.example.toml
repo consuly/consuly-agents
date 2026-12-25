@@ -1,0 +1,30 @@
+# Two inexpensive models through OpenRouter, for a first test. Copy to config/models.toml, and put
+# OPENROUTER_API_KEY in .env.providers.
+#
+# Consuly does not know OpenRouter's prices, so only tokens and time limit a run. Set a credit limit
+# on the key itself.
+#
+# reasoning: thinking is off, because it can use up the output limit or clash with typed answers.
+# require_parameters: only use hosts that support everything Consuly sends.
+#   Not for haiku: OpenRouter then refuses the forced tool call, although it works.
+# data_collection: skip hosts that may store or train on prompts.
+
+[models.deepseek]
+provider = "openai-compatible"
+model = "deepseek/deepseek-v4.1-flash-1214"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[models.deepseek.extra_body]
+reasoning = { effort = "none" }
+provider = { require_parameters = true, data_collection = "deny" }
+
+[models.haiku]
+provider = "openai-compatible"
+model = "anthropic/claude-haiku-5.5"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[models.haiku.extra_body]
+reasoning = { effort = "none" }
+provider = { data_collection = "deny" }

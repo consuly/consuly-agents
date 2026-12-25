@@ -105,7 +105,9 @@ class Runner:
         """Also resumes the runs that a crash or restart interrupted."""
         DBOS.launch()
 
-    async def close(self) -> None:
+    @staticmethod
+    async def close() -> None:
+        """Also cleans up after a runner that could not be created or opened."""
         await asyncio.to_thread(DBOS.destroy, destroy_registry=True)
 
     async def start(self, person: Actor, objective_id: UUID, crew: Crew) -> None:

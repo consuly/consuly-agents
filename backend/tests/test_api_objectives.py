@@ -11,8 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from consuly.adapters.workflows.runner import Runner
 from consuly.api.app import create_app
-from consuly.application.run import WorkResult
+from consuly.application.run import Run, WorkResult
 from consuly.settings import Settings
 from crew import Script, ScriptedModels, default_script
 
@@ -199,6 +200,33 @@ def test_mistakes_get_a_clear_answer(database_urls: tuple[str, str]) -> None:
         nowhere = {"action": "pause", "scope": "all", "target": "x", "reason": "x"}
         post(client, "/api/controls", nowhere, 409)
         assert status(client, id) == "not_started"
+
+
+def test_the_app_recovers_when_the_runner_cannot_start_at_first(
+    database_urls: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failures = ["create", "open"]
+
+    class Fragile(Runner):
+        def __init__(self, run: Run, database_url: str) -> None:
+            if failures[0] == "create":
+                failures.pop(0)
+                raise ValueError
+            super().__init__(run, database_url)
+
+        async def open(self) -> None:
+            if failures[0] == "open":
+                failures[0] = "none left"
+                raise ValueError
+            await super().open()
+
+    monkeypatch.setattr("consuly.api.app.Runner", Fragile)
+    monkeypatch.setattr("consuly.api.app.RETRY_SECONDS", 0.05)
+    with api(database_urls) as client:
+        assert failures == ["none left"]
+        id, crew = prepare(client)
+        post(client, f"/api/objectives/{id}/run", crew, 202)
+        wait_until(lambda: status(client, id) == "criteria_met")
 
 
 def test_configured_secrets_are_removed_from_input(
