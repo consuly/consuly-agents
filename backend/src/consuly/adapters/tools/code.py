@@ -72,7 +72,8 @@ class Code:
             "the output. It has Python with pandas, pytest and ruff, Node with TypeScript, and "
             "git. It has no network, so nothing can be installed. Nothing is kept: send every "
             "file that a command needs, each time. A command has "
-            f"{self.limits.timeout_seconds} seconds.{wait}"
+            f"{self.limits.timeout_seconds} seconds. A use succeeds only with exit code 0, so do "
+            f"not hide a failure, for example with '; echo' at the end.{wait}"
         )
 
     @property

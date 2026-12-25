@@ -293,6 +293,7 @@ def test_the_admin_decides_whether_code_runs(tmp_path: Path) -> None:
     assert code.needs_approval
     assert code.max_seconds > 90
     assert "90 seconds" in code.description
+    assert "exit code 0" in code.description
     for wrong in ("timeout_seconds = 301", "max_output_bytes = 1000000", 'image = "other"'):
         file.write_text(f'[code]\nmode = "approval"\n{wrong}')
         with pytest.raises(ValidationError):
