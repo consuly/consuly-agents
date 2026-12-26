@@ -4,12 +4,14 @@
 Needs no other programs. Two VMs run at the same time, as in production.
 """
 
+import base64
 import http.client
 import io
 import json
 import os
 import platform
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
@@ -64,7 +66,9 @@ def works() -> tuple[bool, object]:
     test = "import pandas\ndef test(): assert pandas.Series([1, 2]).sum() == 3\n"
     ts = "const n: number = 42; console.log(n)"
     command = "pytest -q -p no:cacheprovider && node a.ts && tsc --version && git --version"
+    begun = time.monotonic()
     r = run(command, 40, **{"test_a.py": test, "a.ts": ts})
+    print(f"      works took {time.monotonic() - begun:.0f}s", flush=True)
     return r.get("exit_code") == 0 and "\n42\n" in r["stdout"], r
 
 
@@ -125,6 +129,40 @@ def node_packages() -> tuple[bool, object]:
     response = send(command, 20, {}, {"node_modules/@s/hi": data.getvalue()}).getresponse()
     r = json.loads(response.read())
     return r.get("stdout") == "42\n42\nhi 42\na.mjs\nnode_modules\n", str(r)[:300]
+
+
+def picture(page: str, width: int = 1280, height: int = 800) -> dict[str, Any]:
+    script = "/usr/local/lib/consuly/screenshot.py"
+    command = f"python3 -I {script} .consuly-site p.html {width} {height} 15"
+    return run(command, 30, **{".consuly-site/p.html": page})
+
+
+def screenshot() -> tuple[bool, object]:
+    """The largest one, of a page with a script, many elements and an address on the internet."""
+    page = (
+        "<!doctype html><script src='https://example.com/a.js'></script><body><script>"
+        "for (let i = 0; i < 3000; i++) { const d = document.createElement('div');"
+        "d.style = `float:left;width:150px;height:80px;margin:4px;background:hsl(${i} 70% 60%)`;"
+        "d.textContent = i; document.body.append(d) } console.log('drawn')</script>"
+    )
+    begun = time.monotonic()
+    r = picture(page, 1280, 3000)
+    print(f"      screenshot took {time.monotonic() - begun:.0f}s", flush=True)
+    [file] = r["files"]
+    size = struct.unpack(">II", base64.b64decode(file["text"])[16:24])
+    # Without the script, the picture would be nearly empty.
+    drawn = "drawn" in r["stdout"] and len(file["text"]) > 20_000
+    return r["exit_code"] == 0 and size == (1280, 3000) and drawn, str(r)[:300]
+
+
+def stuck_page() -> tuple[bool, object]:
+    r = picture("<script>while (true) {}</script>")
+    return r.get("exit_code") == 1 and "not ready" in r["stderr"], str(r)[:300]
+
+
+def hungry_page() -> tuple[bool, object]:
+    r = picture("<script>const a = []; while (true) a.push(new Uint8Array(2e7).fill(1))</script>")
+    return "error" in r or (r["exit_code"] == 1 and not r["files"]), str(r)[:300]
 
 
 def own_kernel() -> tuple[bool, object]:
@@ -214,6 +252,9 @@ CASES: list[Callable[[], tuple[bool, object]]] = [
     files_come_back,
     packages,
     node_packages,
+    screenshot,
+    stuck_page,
+    hungry_page,
     own_kernel,
     no_network,
     no_host_files,

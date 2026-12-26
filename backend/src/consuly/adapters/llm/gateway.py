@@ -17,7 +17,13 @@ from pydantic_ai.exceptions import (
     ModelRequestRejectedError,
     ModelUnavailableError,
 )
-from pydantic_ai.messages import ModelRequest, ModelResponse
+from pydantic_ai.messages import (
+    BinaryContent,
+    ModelRequest,
+    ModelResponse,
+    UserContent,
+    UserPromptPart,
+)
 from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.deepseek import DeepSeekChatModel
@@ -40,6 +46,7 @@ from consuly.application.ports import (
     CallLimit,
     ModelBusy,
     ModelRefused,
+    Picture,
     Reply,
     Tool,
     ToolRequest,
@@ -97,6 +104,7 @@ class ConfiguredModel:
     max_parallel: int = 50
     max_output_tokens: int = 4096
     max_seconds: int = 120
+    images: bool = False
 
 
 class PydanticAIGateway:
@@ -117,6 +125,7 @@ class PydanticAIGateway:
                     spec.max_parallel,
                     spec.max_output_tokens,
                     spec.max_seconds,
+                    spec.images,
                 )
                 for alias, spec in specs.items()
             }
@@ -125,6 +134,9 @@ class PydanticAIGateway:
     @property
     def aliases(self) -> Sequence[str]:
         return sorted(self._models)
+
+    def sees_images(self, model: str) -> bool:
+        return self._target(model).images
 
     def slot(self, model: str) -> AbstractAsyncContextManager[None]:
         self._target(model)
@@ -138,6 +150,7 @@ class PydanticAIGateway:
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
+        images: Sequence[Picture] = (),
     ) -> CallLimit:
         target = self._target(model)
         # A token is at least one byte, so this can only be too high. The margin
@@ -147,6 +160,7 @@ class PydanticAIGateway:
         for tool in offered:
             text += tool.name + (tool.description or "") + json.dumps(tool.parameters_json_schema)
         input_tokens = len(text.encode()) + 1000 * len(offered)
+        input_tokens += sum(map(_image_tokens, images))
         priced = ModelResponse(
             parts=[],
             usage=RequestUsage(input_tokens=input_tokens, output_tokens=target.max_output_tokens),
@@ -168,16 +182,21 @@ class PydanticAIGateway:
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
+        images: Sequence[Picture] = (),
     ) -> Reply[T]:
         target = self._target(model)
         settings = ModelSettings(max_tokens=target.max_output_tokens, max_retries=0)
         if target.extra_body:
             settings["extra_body"] = dict(target.extra_body)
+        content: list[UserContent] = []
+        for number, image in enumerate(images, 1):
+            content += [f"Image {number}:", BinaryContent(image.png, media_type="image/png")]
+        question = UserPromptPart([*content, prompt] if images else prompt)
         # Only the type of an error goes on: its text can contain the prompt.
         try:
             response = await model_request(
                 target.model,
-                [ModelRequest.user_text_prompt(prompt, instructions=instructions)],
+                [ModelRequest(parts=[question], instructions=instructions)],
                 model_settings=settings,
                 model_request_parameters=ModelRequestParameters(
                     output_mode="tool",
@@ -229,6 +248,15 @@ class PydanticAIGateway:
             return self._models[model]
         except KeyError:
             raise ModelConfigError(f"unknown model alias '{model}'") from None
+
+
+def _image_tokens(image: Picture) -> int:
+    """More than any provider's published rule gives for one image.
+
+    Claude takes at most 4,784 tokens and one for 28 x 28 pixels. OpenAI's small models take up to
+    2.46 for 32 x 32 pixels, and Gemini at most 2,240 for any size.
+    """
+    return 2500 + image.width * image.height // 400
 
 
 def _definitions(answer: type, tools: Sequence[Tool]) -> list[ToolDefinition]:

@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, text
 
 from consuly.adapters.workflows.runner import Runner
 from consuly.api.app import create_app
-from consuly.application.ports import Tool, ToolRequest
+from consuly.application.ports import Picture, Tool, ToolOutput, ToolRequest
 from consuly.application.run import Run, WorkResult
 from consuly.settings import Settings
 from crew import Script, ScriptedModels, default_script
@@ -273,12 +273,35 @@ def test_a_person_approves_or_refuses_over_http(database_urls: tuple[str, str]) 
         post(client, f"/api/approvals/{uuid4()}", {"approve": True}, 404)
 
 
+def test_a_person_can_look_at_a_picture(database_urls: tuple[str, str]) -> None:
+    async def script(model: str, answer: type, context: dict[str, Any]) -> object:
+        if answer is WorkResult and "your_tool_uses" not in context:
+            return ToolRequest("note", {"text": "look"})
+        return await default_script(model, answer, context)
+
+    async def look(_: str) -> ToolOutput:
+        return ToolOutput(True, "", image=Picture(b"png", 1, 1))
+
+    with api(database_urls, script, [FakeTool(act=look)]) as client:
+        id, crew = prepare(client, ["note"])
+        post(client, f"/api/objectives/{id}/run", crew, 202)
+        wait_until(lambda: status(client, id) == "criteria_met")
+        uses = client.get(f"/api/objectives/{id}").json()["history"]["tool_uses"]
+        assert [use["has_image"] for use in uses] == [True, True]
+        answer = client.get(f"/api/objectives/{id}/images/{uses[0]['call_id']}")
+        assert (answer.content, answer.headers["content-type"]) == (b"png", "image/png")
+        assert answer.headers["x-content-type-options"] == "nosniff"
+        client.headers.pop("Authorization")
+        assert client.get(answer.request.url.path).status_code == 401
+
+
 def test_mistakes_get_a_clear_answer(database_urls: tuple[str, str]) -> None:
     with api(database_urls) as client:
         id, crew = prepare(client)
         missing = f"/api/objectives/{uuid4()}"
         files = f"{missing}/files/{uuid4()}"
-        for path in (missing, f"{missing}/events", f"{missing}/verification", files):
+        image = f"{missing}/images/{uuid4()}"
+        for path in (missing, f"{missing}/events", f"{missing}/verification", files, image):
             assert client.get(path).status_code == 404
         post(client, f"{missing}/run", crew, 404)
         post(client, "/api/agents", {"name": "x", "role": "worker", "model": "nope"}, 409)

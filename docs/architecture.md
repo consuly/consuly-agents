@@ -82,6 +82,7 @@ The admin sets each tool to `off`, `approval` or `automatic` in `config/tools.to
 | `email` | Sends plain text | `recipients`, `max_uses`, the sender and its mail server |
 | `code` | Runs files and a command in a new VM without a network | `timeout_seconds`, `max_output_bytes`, `max_uses` |
 | `packages` | Chooses packages from PyPI and npm for `code` | `names`, `node_names`, `max_uses` |
+| `screenshot` | Shows a worker how a stored page looks | `max_uses` |
 
 A worker's model either answers or asks for one tool. `Run._work_with_tools` stores the request, a rule
 or a person decides, the gate starts it, and the model is asked again with the result. All of it is
@@ -98,6 +99,10 @@ leaves behind are stored, and later uses in the same objective, also by other wo
 `packages` makes a list of archives that `code` can take into its VM. Two containers of their own fetch them: the
 downloader runs pip and npm without a network, and the exit connects it to PyPI and npm and nothing else
 ([ADR 0013](adr/0013-packages.md)).
+
+`screenshot` opens a stored page with a browser in such a VM. The picture is stored, and the worker's model gets it
+with the next question. Only models with `images = true` in the models file get this tool
+([ADR 0014](adr/0014-screenshots.md)).
 
 All tools of a crew should be given to all its workers: any of them may get a task that needs one.
 

@@ -1005,6 +1005,11 @@
             "title": "Call Id",
             "type": "string"
           },
+          "has_image": {
+            "default": false,
+            "title": "Has Image",
+            "type": "boolean"
+          },
           "paths": {
             "default": [],
             "items": {
@@ -1050,6 +1055,11 @@
                 "type": "null"
               }
             ]
+          },
+          "has_image": {
+            "default": false,
+            "title": "Has Image",
+            "type": "boolean"
           },
           "paths": {
             "default": [],
@@ -1659,6 +1669,53 @@
           }
         },
         "summary": "Get Stored Files"
+      }
+    },
+    "/api/objectives/{id}/images/{call_id}": {
+      "get": {
+        "description": "The picture that a tool use made of a page. Agents wrote that page.",
+        "operationId": "getStoredImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Stored Image"
       }
     },
     "/api/objectives/{id}/run": {

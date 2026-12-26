@@ -5,11 +5,12 @@ caller's. Callers pass identifiers; roles are read from storage, so an
 agent cannot claim another one.
 """
 
+import base64
 import json
 from collections.abc import Mapping
 from uuid import UUID, uuid4
 
-from consuly.application.ports import Database, Record, Records, Transaction, joined
+from consuly.application.ports import Database, Picture, Record, Records, Transaction, joined
 from consuly.domain.events import SYSTEM_CHAIN, Actor, ActorKind, NewEvent
 from consuly.domain.models import (
     Agent,
@@ -22,6 +23,7 @@ from consuly.domain.models import (
     Review,
     Role,
     StoredFiles,
+    StoredImage,
     Task,
     ToolCall,
     ToolDecision,
@@ -222,6 +224,7 @@ class Collaboration:
         result: ToolResult,
         tx: Transaction | None = None,
         files: Mapping[str, str] | None = None,
+        image: Picture | None = None,
     ) -> None:
         result = redacted(result, self._redactor)
         async with joined(self._database, tx) as tx:
@@ -256,6 +259,18 @@ class Collaboration:
                     stored,
                     call_id=str(call.id),
                     count=len(clean),
+                )
+            if image:
+                png = base64.b64encode(image.png).decode()
+                picture = StoredImage(uuid4(), call.id, image.width, image.height, png)
+                await tx.records.add(picture)
+                await _log(
+                    tx,
+                    task.objective_id,
+                    _actor(agent),
+                    "image.stored",
+                    picture,
+                    call_id=str(call.id),
                 )
 
     async def add_review(self, review: Review, tx: Transaction | None = None) -> None:

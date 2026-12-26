@@ -27,6 +27,7 @@ class FakeTool:
     max_seconds: int = 5
     repeatable: bool = True
     needs_approval: bool = False
+    shows_images: bool = False
     description: str = "Take a note."
     policy: str = "0" * 64
     arguments: type = Note

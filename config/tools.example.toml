@@ -43,3 +43,7 @@ mode = "off"
 names = ["requests", "scikit-learn"]  # from PyPI. What they need comes along
 node_names = ["express"]              # from npm
 # An empty or missing list means any package with "approval", and none with "automatic".
+
+[screenshot]  # Let workers with `code` look at the web pages they build. Needs [code] and a model
+mode = "off"  # with images = true in the models file. Pictures go to the provider of that model.
+max_uses = 50

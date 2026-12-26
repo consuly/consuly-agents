@@ -17,3 +17,4 @@ an accepted ADR: add a new one that replaces it, and update the old status.
 - [0011](0011-sandbox.md): Agents run code in Kata VMs without a network
 - [0012](0012-stored-files.md): Files that agents pass on are records
 - [0013](0013-packages.md): Packages for agent code are downloaded outside the VM
+- [0014](0014-screenshots.md): Agents look at their pages with a browser in the VM

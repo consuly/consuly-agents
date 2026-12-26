@@ -49,6 +49,8 @@ class ModelSpec(BaseModel):
     """Calls at the same time, for all agents that use this alias."""
     max_output_tokens: int = Field(default=4096, ge=1)
     max_seconds: int = Field(default=120, ge=1)
+    images: bool = False
+    """Whether the model can see. Only then its agents get tools that show pictures."""
 
     extra_body: dict[str, Any] = Field(default_factory=dict)
     """Fields that an openai-compatible server understands and others do not."""

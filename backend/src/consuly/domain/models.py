@@ -164,6 +164,18 @@ class StoredFiles:
 
 
 @dataclass(frozen=True, slots=True)
+class StoredImage:
+    """The picture that one tool call made. Untrusted, like the text of a result."""
+
+    id: UUID
+    call_id: UUID
+    width: int
+    height: int
+    png: str
+    """In base64. Secrets that can be seen in it are not removed."""
+
+
+@dataclass(frozen=True, slots=True)
 class Review:
     """A reviewer's comparison of the results with the success criteria."""
 

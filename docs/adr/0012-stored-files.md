@@ -27,7 +27,7 @@ secrets are removed from the text.
 ## Consequences
 
 - Files are untrusted, like the output they come with. They only ever run in a VM.
-- Images and other binary files cannot be passed on. `screenshot` will need that.
+- Images and other binary files cannot be passed on. The pictures of `screenshot` are stored apart: see [0014](0014-screenshots.md).
 - A use stores all its files again, also those that did not change. That is simple, and costs at most 1 MB for each use.
 - Only workers with `code` can read the files. The reviewer sees their names, so results must still be reported in text.
 - File modes are not kept: a script needs `bash script.sh`.
