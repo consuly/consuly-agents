@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
@@ -45,14 +45,17 @@ class ScriptedModels:
     script: Script = default_script
     calls: list[tuple[str, str]] = field(default_factory=list)
     aliases: Sequence[str] = ("plan-model", "model-1", "model-2", "review-model")
+    max_parallel: int = 1000
+    slots: dict[str, asyncio.Semaphore] = field(default_factory=dict)
 
-    def limit[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
-    ) -> CallLimit:
-        return CallLimit(100, Decimal("0.01"))
+    def slot(self, model: str) -> AbstractAsyncContextManager[None]:
+        return self.slots.setdefault(model, asyncio.Semaphore(self.max_parallel))
+
+    def limit[T](self, model: str, *, instructions: str, prompt: str, answer: type[T]) -> CallLimit:
+        return CallLimit(100, Decimal("0.01"), 120)
 
     async def ask[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+        self, model: str, *, instructions: str, prompt: str, answer: type[T]
     ) -> Reply[T]:
         self.calls.append((model, answer.__name__))
         value = await self.script(model, answer, json.loads(prompt))
@@ -115,10 +118,11 @@ def run_crew(
     script: Script = default_script,
     budget: Budget | None = None,
     workers: Sequence[str] = ("model-1", "model-2"),
+    seconds: float = 30,
 ) -> None:
     async def main() -> None:
         async with (
-            asyncio.timeout(30),
+            asyncio.timeout(seconds),
             crew_team(urls[1], ScriptedModels(script), budget, workers) as team,
         ):
             await test(team)

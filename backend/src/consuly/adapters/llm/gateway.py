@@ -1,7 +1,9 @@
 """ModelGateway built on Pydantic AI."""
 
+import asyncio
 import json
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -83,11 +85,15 @@ class ConfiguredModel:
     provider: Provider
     model: Model
     extra_body: Mapping[str, Any] = field(default_factory=dict)
+    max_parallel: int = 50
+    max_output_tokens: int = 4096
+    max_seconds: int = 120
 
 
 class PydanticAIGateway:
     def __init__(self, models: Mapping[str, ConfiguredModel]) -> None:
         self._models = models
+        self._slots = {a: asyncio.Semaphore(m.max_parallel) for a, m in models.items()}
 
     @classmethod
     def from_specs(
@@ -96,7 +102,12 @@ class PydanticAIGateway:
         return cls(
             {
                 alias: ConfiguredModel(
-                    spec.provider, build_model(alias, spec, env), spec.extra_body
+                    spec.provider,
+                    build_model(alias, spec, env),
+                    spec.extra_body,
+                    spec.max_parallel,
+                    spec.max_output_tokens,
+                    spec.max_seconds,
                 )
                 for alias, spec in specs.items()
             }
@@ -106,9 +117,11 @@ class PydanticAIGateway:
     def aliases(self) -> Sequence[str]:
         return sorted(self._models)
 
-    def limit[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
-    ) -> CallLimit:
+    def slot(self, model: str) -> AbstractAsyncContextManager[None]:
+        self._target(model)
+        return self._slots[model]
+
+    def limit[T](self, model: str, *, instructions: str, prompt: str, answer: type[T]) -> CallLimit:
         target = self._target(model)
         # A token is at least one byte, so this can only be too high. The margin
         # covers what a provider adds around a tool call.
@@ -116,15 +129,19 @@ class PydanticAIGateway:
         input_tokens = len(text.encode()) + 1000
         priced = ModelResponse(
             parts=[],
-            usage=RequestUsage(input_tokens=input_tokens, output_tokens=max_output_tokens),
+            usage=RequestUsage(input_tokens=input_tokens, output_tokens=target.max_output_tokens),
             model_name=target.model.model_name,
             provider_name=target.model.system,
             provider_url=target.model.base_url,
         )
-        return CallLimit(input_tokens + max_output_tokens, _cost(target.provider, priced))
+        return CallLimit(
+            input_tokens + target.max_output_tokens,
+            _cost(target.provider, priced),
+            target.max_seconds,
+        )
 
     async def ask[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+        self, model: str, *, instructions: str, prompt: str, answer: type[T]
     ) -> Reply[T]:
         target = self._target(model)
         adapter = TypeAdapter(answer)
@@ -135,7 +152,7 @@ class PydanticAIGateway:
             parameters_json_schema=adapter.json_schema(),
             kind="output",
         )
-        settings = ModelSettings(max_tokens=max_output_tokens, max_retries=0)
+        settings = ModelSettings(max_tokens=target.max_output_tokens, max_retries=0)
         if target.extra_body:
             settings["extra_body"] = dict(target.extra_body)
         # Only the type of an error goes on: its text can contain the prompt.

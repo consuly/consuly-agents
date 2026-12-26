@@ -45,6 +45,11 @@ class ModelSpec(BaseModel):
     api_key_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*$")
     base_url: str | None = Field(default=None, pattern=r"^https?://")
 
+    max_parallel: int = Field(default=50, ge=1)
+    """Calls at the same time, for all agents that use this alias."""
+    max_output_tokens: int = Field(default=4096, ge=1)
+    max_seconds: int = Field(default=120, ge=1)
+
     extra_body: dict[str, Any] = Field(default_factory=dict)
     """Fields that an openai-compatible server understands and others do not."""
 

@@ -56,8 +56,10 @@ class Runner:
             return groups if isinstance(groups, str) else [[str(t) for t in g] for g in groups]
 
         @step
-        async def work(objective: str, task: str, position: int, turn: int) -> bool | str:
-            return await _safely(run.work(UUID(objective), UUID(task), position, turn))
+        async def work(
+            objective: str, round: int, task: str, position: int, turn: int
+        ) -> bool | str:
+            return await _safely(run.work(UUID(objective), round, UUID(task), position, turn))
 
         @step
         async def review(objective: str, round: int) -> str | None:
@@ -69,16 +71,18 @@ class Runner:
             await _safely(run.end(UUID(objective), Outcome(outcome)))
 
         async def rounds(objective: str, workers: int) -> str:
+            position = 0  # Goes on from round to round, so that all workers get their share.
             for round in range(MAX_ROUNDS):
                 groups = await plan(objective, round)
                 if isinstance(groups, str):
                     return groups
                 for group in groups:
-                    waiting = list(enumerate(group))
+                    waiting = list(enumerate(group, position))
+                    position += len(group)
                     for turn in range(min(workers, MAX_TURNS)):
                         # All steps of a turn start in a fixed order, as DBOS requires.
                         results = await asyncio.gather(
-                            *(work(objective, task, position, turn) for position, task in waiting)
+                            *(work(objective, round, task, n, turn) for n, task in waiting)
                         )
                         for result in results:
                             if isinstance(result, str):

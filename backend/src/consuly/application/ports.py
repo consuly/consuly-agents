@@ -44,6 +44,7 @@ class CallLimit:
 
     tokens: int
     cost_usd: Decimal | None
+    seconds: int
 
 
 class ModelGateway(Protocol):
@@ -52,12 +53,16 @@ class ModelGateway(Protocol):
     @property
     def aliases(self) -> Sequence[str]: ...
 
+    def slot(self, model: str) -> AbstractAsyncContextManager[None]:
+        """Waits until this model may take one more call, and holds that place."""
+        ...
+
     def limit[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+        self, model: str, *, instructions: str, prompt: str, answer: type[T]
     ) -> CallLimit: ...
 
     async def ask[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T], max_output_tokens: int
+        self, model: str, *, instructions: str, prompt: str, answer: type[T]
     ) -> Reply[T]:
         """Makes one request, without retries, so that every request is counted.
 
@@ -83,6 +88,8 @@ class Ledger(Protocol):
     async def read(
         self, objective_id: UUID, *, after: int = 0, limit: int | None = None
     ) -> Sequence[Event]: ...
+
+    async def first(self, objective_id: UUID, type: str) -> Event | None: ...
 
     async def read_runs(self) -> Sequence[Event]:
         """When runs started and ended, for all objectives."""
