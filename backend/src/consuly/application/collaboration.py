@@ -7,7 +7,7 @@ agent cannot claim another one.
 
 import json
 from collections.abc import Mapping
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from consuly.application.ports import Database, Record, Records, Transaction, joined
 from consuly.domain.events import SYSTEM_CHAIN, Actor, ActorKind, NewEvent
@@ -21,6 +21,7 @@ from consuly.domain.models import (
     Report,
     Review,
     Role,
+    StoredFiles,
     Task,
     ToolCall,
     ToolDecision,
@@ -216,7 +217,11 @@ class Collaboration:
         return decision
 
     async def add_tool_result(
-        self, agent_id: UUID, result: ToolResult, tx: Transaction | None = None
+        self,
+        agent_id: UUID,
+        result: ToolResult,
+        tx: Transaction | None = None,
+        files: Mapping[str, str] | None = None,
     ) -> None:
         result = redacted(result, self._redactor)
         async with joined(self._database, tx) as tx:
@@ -238,6 +243,20 @@ class Collaboration:
                 tool=call.tool,
                 outcome=result.outcome.value,
             )
+            if files:
+                clean = {self._redactor.text(p): self._redactor.text(t) for p, t in files.items()}
+                text = json.dumps(clean, ensure_ascii=False)
+                stored = StoredFiles(uuid4(), call.id, tuple(clean), text)
+                await tx.records.add(stored)
+                await _log(
+                    tx,
+                    task.objective_id,
+                    _actor(agent),
+                    "files.stored",
+                    stored,
+                    call_id=str(call.id),
+                    count=len(clean),
+                )
 
     async def add_review(self, review: Review, tx: Transaction | None = None) -> None:
         review = redacted(review, self._redactor)

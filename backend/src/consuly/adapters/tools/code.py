@@ -4,8 +4,7 @@ This process never runs that code. It hands it to the runner in deploy/sandbox, 
 """
 
 import asyncio
-from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -20,6 +19,10 @@ from consuly.application.ports import ToolOutput
 from consuly.domain.redaction import Json
 
 MAX_FILES_BYTES = 500_000
+"""For the files that an agent sends with one use."""
+MAX_STORED_FILES = 200
+MAX_STORED_BYTES = 1_000_000
+"""For the files that one use leaves behind. The sandbox keeps to the same limits."""
 MAX_PARALLEL = 2
 """The runner refuses more."""
 _MARGIN_SECONDS = 60
@@ -42,12 +45,22 @@ class Program:
     files: Annotated[
         list[File], Field(max_length=50, description="Written to the working folder first")
     ]
+    start_from: Annotated[
+        list[str],
+        Field(
+            max_length=5,
+            description="Identifiers from 'stored_files'. Their files are written before 'files'",
+        ),
+    ] = field(default_factory=list)
 
 
 class _Result(BaseModel):
     exit_code: int | None
     stdout: str
     stderr: str
+    # An older sandbox does not send these.
+    files: list[File] = []
+    left_out: int = 0
 
 
 _PROGRAM = TypeAdapter(Program)
@@ -70,9 +83,13 @@ class Code:
         return (
             "Write files and run a bash command in a new, empty Linux VM. Gives the exit code and "
             "the output. It has Python with pandas, pytest and ruff, Node with TypeScript, and "
-            "git. It has no network, so nothing can be installed. Nothing is kept: send every "
-            "file that a command needs, each time. A command has "
-            f"{self.limits.timeout_seconds} seconds.{wait}"
+            "git. It has no network, so nothing can be installed. The small text files in the "
+            "working folder are stored afterwards, without .git and caches. 'stored_files' shows "
+            "their names under an identifier. To go on from them, also if another agent made "
+            "them, put that identifier in 'start_from' and send only what changes. Everything "
+            "else is lost. A command has "
+            f"{self.limits.timeout_seconds} seconds. A use succeeds only with exit code 0, so do "
+            f"not hide a failure, for example with '; echo' at the end.{wait}"
         )
 
     @property
@@ -93,29 +110,28 @@ class Code:
 
     def check(self, arguments: Mapping[str, Json]) -> str | None:
         program = _PROGRAM.validate_python(arguments)
-        paths = [PurePosixPath(file.path) for file in program.files]
-        for file, path in zip(program.files, paths, strict=True):
-            plain = str(path) == file.path and file.path.isprintable() and path.name
-            if not plain or path.is_absolute() or ".." in path.parts:
-                return "each path must be plain and inside the working folder, such as src/main.py"
-        if any(count > 1 for count in Counter(paths).values()):
-            return "two files have the same path"
-        if any(parent in paths for path in paths for parent in path.parents):
-            return "a path cannot be both a file and a folder"
         try:
-            size = sum(len(file.text.encode()) for file in program.files)
             program.command.encode()
         except UnicodeEncodeError:
-            return "the files and the command must be valid text"
-        if size > MAX_FILES_BYTES:
-            return f"the files can have at most {MAX_FILES_BYTES} bytes together"
-        return None
+            return "the command must be valid text"
+        return _problem(program.files, MAX_FILES_BYTES)
 
     def slot(self, arguments: Mapping[str, Json]) -> AbstractAsyncContextManager[None]:
         return self._places
 
     async def run(self, arguments: Mapping[str, Json], call_id: UUID) -> ToolOutput:
-        request = {**arguments, "seconds": self.limits.timeout_seconds}
+        program = _PROGRAM.validate_python({**arguments, "start_from": []})
+        earlier = arguments.get("start_from")
+        texts = dict(earlier) if isinstance(earlier, Mapping) else {}
+        texts |= {file.path: file.text for file in program.files}
+        files = [File(path, str(text)) for path, text in texts.items()]
+        if problem := _problem(files):
+            return ToolOutput(False, f"it did not run: with the stored files, {problem}")
+        request = {
+            "files": [{"path": file.path, "text": file.text} for file in files],
+            "command": program.command,
+            "seconds": self.limits.timeout_seconds,
+        }
         transport = httpx.AsyncHTTPTransport(uds=str(self.limits.socket))
         # However this ends, the connection closes, and then the runner removes the VM.
         async with httpx.AsyncClient(
@@ -149,7 +165,34 @@ class Code:
             parts.append(f"stdout:\n{output}")
         if errors:
             parts.append(f"stderr:\n{errors}")
-        return ToolOutput(result.exit_code == 0, "\n\n".join(parts))
+        files = {file.path: file.text for file in result.files}
+        # Agent code can forge these too.
+        if len(files) > MAX_STORED_FILES or _problem(result.files, MAX_STORED_BYTES):
+            files = {}
+            parts.append("The files were not stored: they are too many, too large or not valid.")
+        elif result.left_out:
+            parts.append(f"{result.left_out} files were not stored: too large, too many or no text")
+        return ToolOutput(result.exit_code == 0, "\n\n".join(parts), files)
+
+
+def _problem(files: Sequence[File], max_bytes: int | None = None) -> str | None:
+    paths = [PurePosixPath(file.path) for file in files]
+    for file, path in zip(files, paths, strict=True):
+        plain = str(path) == file.path and file.path.isprintable() and path.name
+        if not plain or path.is_absolute() or ".." in path.parts:
+            return "each path must be plain and inside the working folder, such as src/main.py"
+    known = set(paths)
+    if len(known) < len(paths):
+        return "two files have the same path"
+    if any(parent in known for path in paths for parent in path.parents):
+        return "a path cannot be both a file and a folder"
+    try:
+        size = sum(len(file.text.encode()) for file in files)
+    except UnicodeEncodeError:
+        return "the files must be valid text"
+    if max_bytes is not None and size > max_bytes:
+        return f"the files can have at most {max_bytes} bytes together"
+    return None
 
 
 def _reason(response: httpx.Response) -> str:

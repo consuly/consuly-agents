@@ -118,8 +118,9 @@ _TOOLS = (
 )
 _REVIEW = _COMMON + (
     "Compare the results with every success criterion. Set 'criteria_met' only if all of them are "
-    "met, and say in 'feedback' what is missing. The system, not an agent, recorded 'tools_used': "
-    "a report without it used no tools, whatever it claims. Give a verdict on each proposed "
+    "met, and say in 'feedback' what is missing. The system, not an agent, recorded 'tools_used' "
+    "and the names in 'stored_files': a report without 'tools_used' used no tools, whatever it "
+    "claims. Give a verdict on each proposed "
     "finding by its 'number'. Confirm it only if its evidence supports it."
 )
 
@@ -396,7 +397,13 @@ class Run:
             call = await self._work.propose_tool_call(
                 worker.id, uuid4(), attempt.id, tool.name, request.arguments, tx
             )
-            problem = tool.check(_arguments(call))
+            arguments = _arguments(call)
+            problem = tool.check(arguments)
+            if not problem:
+                try:
+                    await _with_files(tx, objective.id, arguments)
+                except Unknown as unknown:
+                    problem = str(unknown)
             # The ledger is locked since this call was logged, so parallel workers count in turn.
             if not problem and await tx.records.tool_count(objective.id, tool.name) > tool.max_uses:
                 problem = f"the limit of {tool.max_uses} uses for this objective is reached"
@@ -454,8 +461,13 @@ class Run:
         if tool is None or problem:
             await refuse(problem or "")
             return
-        async with self._database.transaction() as tx:
-            started = await tx.budget.started(call.id)
+        try:
+            async with self._database.transaction() as tx:
+                started = await tx.budget.started(call.id)
+                arguments = await _with_files(tx, objective.id, arguments)
+        except Unknown as unknown:
+            await refuse(str(unknown))
+            return
         lost = "It started, but nobody knows whether it took effect. It was not repeated."
         if started:
             await self._work.add_tool_result(worker.id, result(ToolOutcome.UNKNOWN, lost))
@@ -482,6 +494,7 @@ class Run:
             async with self._running(action, lambda: tool.slot(arguments)):
                 begun = time.monotonic()
                 error = None
+                files: Mapping[str, str] = {}
                 try:
                     async with asyncio.timeout(action.max_seconds):
                         output = await tool.run(arguments, call.id)
@@ -496,12 +509,13 @@ class Run:
                 else:
                     outcome = ToolOutcome.SUCCEEDED if output.succeeded else ToolOutcome.FAILED
                     ended = result(outcome, output.text)
+                    files = output.files
                     if not output.succeeded:
                         error = "the tool failed"
                 async with self._database.transaction() as tx:
                     used = math.ceil(time.monotonic() - begun)
                     await self._gate.finish(action, seconds=used, error=error, tx=tx)
-                    await self._work.add_tool_result(worker.id, ended, tx)
+                    await self._work.add_tool_result(worker.id, ended, tx, files)
         except Stopped as stop:
             if stop.scope is not Scope.TOOL:
                 raise
@@ -748,6 +762,25 @@ def _arguments(call: ToolCall) -> dict[str, Json]:
     return arguments
 
 
+async def _with_files(
+    tx: Transaction, objective_id: UUID, arguments: dict[str, Json]
+) -> dict[str, Json]:
+    """The arguments with the stored files of the uses in `start_from`. Later ones win."""
+    earlier = arguments.get("start_from")
+    if not isinstance(earlier, list):
+        return arguments
+    files: dict[str, Json] = {}
+    for id in earlier:
+        try:
+            stored = await tx.records.stored_files(objective_id, UUID(str(id)))
+        except ValueError:
+            stored = None
+        if stored is None:
+            raise Unknown("'start_from' names a use without stored files in this objective")
+        files |= json.loads(stored.files)
+    return {**arguments, "start_from": files}
+
+
 def _shown(uses: Sequence[ToolUse]) -> dict[str, Json]:
     """What a worker sees of its own tool uses."""
     if not uses:
@@ -759,6 +792,8 @@ def _shown(uses: Sequence[ToolUse]) -> dict[str, Json]:
             entry |= {"outcome": use.result.outcome.value, "text": use.result.text}
         elif use.decision:
             entry |= {"outcome": ToolOutcome.REFUSED.value, "text": use.decision.reason}
+        if use.paths:
+            entry["stored_files"] = {str(use.call.id): use.paths}
         shown.append(entry)
     return _shortened({"your_tool_uses": shown}, MAX_TOOL_CONTEXT)
 
@@ -785,7 +820,10 @@ def _reports(history: History, reports: Sequence[Report]) -> Json:
     tasks = {t.id: t for t in history.tasks}
     attempts = {a.id: a for a in history.attempts}
     tools: dict[UUID, list[str]] = {}
+    files: dict[UUID, dict[str, Json]] = {}
     for use in history.tool_uses:
+        if use.paths:  # Only the last ones: each use keeps the files that it started from.
+            files[use.attempt_id] = {str(use.call_id): use.paths}
         tools.setdefault(use.attempt_id, []).append(f"{use.tool}: {use.status}")
     shown: list[Json] = []
     for r in reports:
@@ -796,6 +834,8 @@ def _reports(history: History, reports: Sequence[Report]) -> Json:
         }
         if r.attempt_id in tools:
             entry["tools_used"] = tools[r.attempt_id]
+        if r.attempt_id in files:
+            entry["stored_files"] = files[r.attempt_id]
         shown.append(entry)
     return shown
 

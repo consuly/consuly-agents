@@ -5,7 +5,8 @@ It can start VMs, so it amounts to root. That is why it takes nothing from a cal
 command and a time limit, and why everything else is fixed here. See docs/adr/0011-sandbox.md.
 
 POST /run  {"files": [{"path", "text"}], "command", "seconds"}
-200        {"exit_code": number, or null after the time limit, "stdout", "stderr"}
+200        {"exit_code": number, or null after the time limit, "stdout", "stderr",
+            "files": [{"path", "text"}] in the folder at the end, "left_out": number of others}
 otherwise  {"error"}
 """
 
@@ -55,7 +56,7 @@ MAX_SECONDS = 300
 START_SECONDS = 45
 """For the VM to start and to answer, beyond the time that the command gets."""
 REMOVE_SECONDS = 15
-MAX_REQUEST = 4_000_000
+MAX_REQUEST = 8_000_000
 MAX_RESULT = 4_000_000
 MAX_NOTES = 10_000
 
@@ -232,11 +233,21 @@ def _result(output: bytes) -> dict[str, Any]:
     try:
         result = json.loads(output)
         code, texts = result["exit_code"], (result["stdout"], result["stderr"])
+        files = [{"path": f["path"], "text": f["text"]} for f in result["files"]]
+        left_out = result["left_out"]
     except (ValueError, KeyError, TypeError, RecursionError):
         raise Failed("the sandbox gave no valid answer") from None
     if not (code is None or type(code) is int) or not all(type(t) is str for t in texts):
         raise Failed("the sandbox gave no valid answer")
-    return {"exit_code": code, "stdout": texts[0], "stderr": texts[1]}
+    if type(left_out) is not int or not all(type(v) is str for f in files for v in f.values()):
+        raise Failed("the sandbox gave no valid answer")
+    return {
+        "exit_code": code,
+        "stdout": texts[0],
+        "stderr": texts[1],
+        "files": files,
+        "left_out": left_out,
+    }
 
 
 def parse(body: bytes) -> dict[str, Any]:

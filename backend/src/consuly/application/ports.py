@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
@@ -17,6 +17,7 @@ from consuly.domain.models import (
     Objective,
     Report,
     Review,
+    StoredFiles,
     Task,
     ToolCall,
     ToolDecision,
@@ -35,6 +36,7 @@ type Record = (
     | ToolCall
     | ToolDecision
     | ToolResult
+    | StoredFiles
 )
 
 
@@ -56,6 +58,8 @@ class ToolOutput:
     succeeded: bool
     text: str
     """Untrusted. If it failed, why, written for the agent."""
+    files: Mapping[str, str] = field(default_factory=dict)
+    """Untrusted text by path, to store for later uses."""
 
 
 class Tool(Protocol):
@@ -71,7 +75,11 @@ class Tool(Protocol):
 
     @property
     def arguments(self) -> type:
-        """A dataclass. Models get its schema."""
+        """A dataclass. Models get its schema.
+
+        If it has a list named `start_from`, that holds identifiers of earlier uses. `run` gets
+        their stored files in its place, as text by path.
+        """
         ...
 
     @property
@@ -208,6 +216,8 @@ class ToolUse:
     asked_at: datetime
     decision: ToolDecision | None
     result: ToolResult | None
+    paths: Sequence[str] = ()
+    """The files it left behind."""
 
     @property
     def is_open(self) -> bool:
@@ -233,6 +243,8 @@ class ToolSummary:
     tool: str
     status: str
     """An outcome, or "open"."""
+    paths: Sequence[str] = ()
+    """The files it left behind."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,7 +307,11 @@ class Records(Protocol):
         ...
 
     async def tool_records(self, objective_id: UUID) -> Sequence[Record]:
-        """Every tool call, decision and result, with their full text."""
+        """Every tool call, decision, result and set of files, with their full text."""
+        ...
+
+    async def stored_files(self, objective_id: UUID, call_id: UUID) -> StoredFiles | None:
+        """What a call left behind, if it belongs to this objective."""
         ...
 
 
