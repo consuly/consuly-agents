@@ -81,6 +81,7 @@ The admin sets each tool to `off`, `approval` or `automatic` in `config/tools.to
 | `fetch` | Reads a page as text | `domains`, `max_uses`, `max_bytes` |
 | `email` | Sends plain text | `recipients`, `max_uses`, the sender and its mail server |
 | `code` | Runs files and a command in a new VM without a network | `timeout_seconds`, `max_output_bytes`, `max_uses` |
+| `packages` | Chooses Python packages for `code` | `names`, `max_uses` |
 
 A worker's model either answers or asks for one tool. `Run._work_with_tools` stores the request, a rule
 or a person decides, the gate starts it, and the model is asked again with the result. All of it is
@@ -93,6 +94,10 @@ command to a small root service, the runner, which starts one VM for each use an
 ([ADR 0011](adr/0011-sandbox.md)). Two run at a time. The text files that a use
 leaves behind are stored, and later uses in the same objective, also by other workers, can start from them
 ([ADR 0012](adr/0012-stored-files.md)).
+
+`packages` makes a list of archives that `code` can take into its VM. Two containers of their own fetch them: the
+downloader runs pip without a network, and the exit connects it to PyPI and nothing else
+([ADR 0013](adr/0013-packages.md)).
 
 All tools of a crew should be given to all its workers: any of them may get a task that needs one.
 

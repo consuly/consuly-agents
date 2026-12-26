@@ -23,6 +23,8 @@ COPY --from=frontend /src/build /app/ui
 COPY LICENSE NOTICE /app/
 ENV PATH=/app/venv/bin:$PATH PYTHONUNBUFFERED=1 CONSULY_STATIC_DIR=/app/ui
 WORKDIR /app
+# New volumes take over these owners. Only compose.sandbox.yaml uses them.
+RUN install -d -o 10001 -g 10001 /run/consuly-packages /run/consuly-exit /var/cache/consuly-packages
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "--factory", "consuly.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]

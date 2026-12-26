@@ -39,7 +39,14 @@ def main() -> None:
     elif command == "run":
         [name] = [a.removeprefix("--name=") for a in arguments if a.startswith("--name=")]
         with tempfile.TemporaryDirectory() as folder:
-            process = subprocess.Popen([sys.executable, ENTRY], cwd=folder, start_new_session=True)  # noqa: S603
+            packages = Path(folder, "packages")
+            work = Path(folder, "work")
+            packages.mkdir()
+            work.mkdir()
+            program = ENTRY.read_text().replace('"/packages"', repr(str(packages)))
+            # Not our virtual environment, because that has no pip.
+            python = getattr(sys, "_base_executable", sys.executable)
+            process = subprocess.Popen([python, "-c", program], cwd=work, start_new_session=True)  # noqa: S603
             (vms / name).write_text(str(process.pid))
             code = process.wait()
         (vms / name).unlink(missing_ok=True)

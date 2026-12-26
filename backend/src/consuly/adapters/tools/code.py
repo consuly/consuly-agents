@@ -4,6 +4,7 @@ This process never runs that code. It hands it to the runner in deploy/sandbox, 
 """
 
 import asyncio
+import json
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from consuly.adapters.tools.config import CodeModule, Mode
+from consuly.adapters.tools.packages import LIST, DownloadFailed, Downloads
 from consuly.application.ports import ToolOutput
 from consuly.domain.redaction import Json
 
@@ -25,8 +27,8 @@ MAX_STORED_BYTES = 1_000_000
 """For the files that one use leaves behind. The sandbox keeps to the same limits."""
 MAX_PARALLEL = 2
 """The runner refuses more."""
-_MARGIN_SECONDS = 60
-"""For the VM to start, about eight seconds, and to be removed."""
+_MARGIN_SECONDS = 120
+"""For the packages, for the VM to start, about eight seconds, and to be removed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +54,7 @@ class Program:
             description="Identifiers from 'stored_files'. Their files are written before 'files'",
         ),
     ] = field(default_factory=list)
+    packages: Annotated[str, Field(description="The identifier from 'package_list', or empty")] = ""
 
 
 class _Result(BaseModel):
@@ -69,6 +72,7 @@ _PROGRAM = TypeAdapter(Program)
 @dataclass(frozen=True)
 class Code:
     limits: CodeModule
+    downloads: Downloads | None = None
     name: str = field(default="code", init=False)
     arguments: type = field(default=Program, init=False)
     # Nothing leaves the VM except its output, so a second try does no harm.
@@ -79,17 +83,22 @@ class Code:
 
     @property
     def description(self) -> str:
+        packages = (
+            "Other Python packages: first use the tool 'packages'. "
+            if self.downloads
+            else "Nothing can be installed. "
+        )
         wait = " A person decides about each use before it runs." if self.needs_approval else ""
         return (
             "Write files and run a bash command in a new, empty Linux VM. Gives the exit code and "
             "the output. It has Python with pandas, pytest and ruff, Node with TypeScript, and "
-            "git. It has no network, so nothing can be installed. The small text files in the "
-            "working folder are stored afterwards, without .git and caches. 'stored_files' shows "
+            f"git. It has no network. {packages}The small text files in the working "
+            " folder are stored afterwards, without .git and caches. 'stored_files' shows "
             "their names under an identifier. To go on from them, also if another agent made "
             "them, put that identifier in 'start_from' and send only what changes. Everything "
             "else is lost. A command has "
-            f"{self.limits.timeout_seconds} seconds. A use succeeds only with exit code 0, so do "
-            f"not hide a failure, for example with '; echo' at the end.{wait}"
+            f"{self.limits.timeout_seconds} seconds and stops at its first failure, also inside a "
+            f"pipe. Add '|| true' where a failure does not matter.{wait}"
         )
 
     @property
@@ -114,31 +123,44 @@ class Code:
             program.command.encode()
         except UnicodeEncodeError:
             return "the command must be valid text"
+        if program.packages and not self.downloads:
+            return "packages are switched off"
         return _problem(program.files, MAX_FILES_BYTES)
 
     def slot(self, arguments: Mapping[str, Json]) -> AbstractAsyncContextManager[None]:
         return self._places
 
     async def run(self, arguments: Mapping[str, Json], call_id: UUID) -> ToolOutput:
-        program = _PROGRAM.validate_python({**arguments, "start_from": []})
+        program = _PROGRAM.validate_python({**arguments, "start_from": [], "packages": ""})
         earlier = arguments.get("start_from")
         texts = dict(earlier) if isinstance(earlier, Mapping) else {}
         texts |= {file.path: file.text for file in program.files}
         files = [File(path, str(text)) for path, text in texts.items()]
         if problem := _problem(files):
             return ToolOutput(False, f"it did not run: with the stored files, {problem}")
+        chosen = arguments.get("packages")
+        archives: list[tuple[str, bytes]] = []
+        if isinstance(chosen, Mapping) and self.downloads:
+            try:
+                archives = await self.downloads.archives(str(chosen.get(LIST, "")))
+            except DownloadFailed as error:
+                return ToolOutput(False, f"it did not run: {error}")
         request = {
+            "archives": [{"name": name, "bytes": len(data)} for name, data in archives],
             "files": [{"path": file.path, "text": file.text} for file in files],
-            "command": program.command,
+            # Otherwise '; echo' or '| tail' after a failed test would make this a success.
+            "command": f"set -eo pipefail\n{program.command}",
             "seconds": self.limits.timeout_seconds,
         }
+        # One line of JSON, then the archives.
+        body = b"\n".join([json.dumps(request).encode(), b"".join(d for _, d in archives)])
         transport = httpx.AsyncHTTPTransport(uds=str(self.limits.socket))
         # However this ends, the connection closes, and then the runner removes the VM.
         async with httpx.AsyncClient(
             transport=transport, trust_env=False, timeout=self.max_seconds
         ) as client:
             try:
-                response = await client.post("http://sandbox/run", json=request)
+                response = await client.post("http://sandbox/run", content=body)
             except httpx.ConnectError:
                 return ToolOutput(False, "it did not run: the sandbox is not available")
             except httpx.HTTPError as error:

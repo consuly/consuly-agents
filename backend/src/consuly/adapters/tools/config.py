@@ -127,6 +127,29 @@ class EmailModule(Module):
         return self
 
 
+def package_name(value: str) -> str:
+    """The form in which PyPI compares names."""
+    return re.sub(r"[-_.]+", "-", value).lower()
+
+
+def _package(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?", value):
+        raise ValueError("a package is only a name, such as requests")
+    return package_name(value)
+
+
+class PackagesModule(Module):
+    socket: Path = Path("/run/consuly-packages/downloader.sock")
+    names: tuple[Annotated[str, AfterValidator(_package)], ...] = ()
+    """What agents may ask for. What those need comes along. Empty means any package."""
+
+    @model_validator(mode="after")
+    def _check(self) -> "PackagesModule":
+        if self.mode is Mode.AUTOMATIC and not self.names:
+            raise ValueError('list the names, or use mode = "approval"')
+        return self
+
+
 class CodeModule(Module):
     socket: Path = Path("/run/consuly-sandbox/runner.sock")
     timeout_seconds: int = Field(default=60, ge=1, le=300)
@@ -141,6 +164,7 @@ class ToolsFile(BaseModel):
     fetch: FetchModule = FetchModule()
     email: EmailModule = EmailModule()
     code: CodeModule = CodeModule()
+    packages: PackagesModule = PackagesModule()
 
     @property
     def secrets(self) -> list[str]:

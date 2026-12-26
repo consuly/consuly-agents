@@ -16,3 +16,4 @@ an accepted ADR: add a new one that replaces it, and update the old status.
 - [0010](0010-approval-and-email.md): A person can approve each tool use, and agents can send email
 - [0011](0011-sandbox.md): Agents run code in Kata VMs without a network
 - [0012](0012-stored-files.md): Files that agents pass on are records
+- [0013](0013-packages.md): Packages for agent code are downloaded outside the VM

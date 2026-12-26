@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from consuly.adapters.tools.code import Code
 from consuly.adapters.tools.config import Mode, ToolsFile
 from consuly.adapters.tools.email import Email
+from consuly.adapters.tools.packages import Downloads, Packages
 from consuly.adapters.tools.web import Fetch, Ping, Sites
 from consuly.application.ports import Tool
 
@@ -27,5 +28,9 @@ def build_tools(file: ToolsFile, env: Mapping[str, str]) -> list[Tool]:
             raise ToolConfigError(f"the email tool needs the variable {name}")
         tools.append(Email(file.email, env[name] if name else None))
     if file.code.mode is not Mode.OFF:
-        tools.append(Code(file.code))
+        packages = file.packages.mode is not Mode.OFF
+        downloads = Downloads(file.packages.socket) if packages else None
+        tools.append(Code(file.code, downloads))
+        if downloads:  # Without `code`, nothing could use them.
+            tools.append(Packages(file.packages, downloads))
     return tools

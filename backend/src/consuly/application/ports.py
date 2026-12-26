@@ -40,6 +40,10 @@ type Record = (
 )
 
 
+PACKAGES = "packages"
+"""The tool that chooses packages, and the argument of other tools that takes its list."""
+
+
 class ModelBusy(Exception):
     """The provider did not take the request now and charged nothing. Try again later."""
 
@@ -78,7 +82,8 @@ class Tool(Protocol):
         """A dataclass. Models get its schema.
 
         If it has a list named `start_from`, that holds identifiers of earlier uses. `run` gets
-        their stored files in its place, as text by path.
+        their stored files in its place, as text by path. If it has a text named `packages`, that
+        is the identifier of one use of the tool with that name, or empty. `run` gets its files.
         """
         ...
 

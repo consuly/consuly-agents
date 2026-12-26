@@ -1,10 +1,13 @@
 """Runs one command inside the VM: a request on stdin, a result on stdout, both JSON.
 
+Python packages may follow the request, which is one line.
+
 It protects nothing, because the command runs beside it. The VM and the runner do that.
 """
 
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -15,6 +18,8 @@ from typing import IO
 
 KEPT = 100_000
 """Bytes kept of the start and of the end of each output."""
+PACKAGES = Path("/packages")
+"""The only place where compiled code can run that is not in the image."""
 MAX_FILES = 200
 MAX_FILES_SIZE = 1_000_000
 """As JSON, for all files together."""
@@ -27,6 +32,30 @@ SKIPPED = {
     "__pycache__",
     "node_modules",
 }
+
+
+def install(archives: list[dict[str, str | int]], content: IO[bytes]) -> str | None:
+    """Without a network and without running their code. Returns what went wrong."""
+    folder = PACKAGES / "archives"
+    folder.mkdir()
+    for archive in archives:
+        with (folder / str(archive["name"])).open("wb") as file:
+            left = int(archive["bytes"])
+            while left and (part := content.read(min(left, 1_000_000))):
+                file.write(part)
+                left -= len(part)
+    options = ["--no-index", "--no-deps", "--no-compile", "--disable-pip-version-check"]
+    options.append(f"--target={PACKAGES / 'site'}")
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-m", "pip", "--isolated", "install", *options, *folder.iterdir()],
+        env={**os.environ, "TMPDIR": str(PACKAGES)},  # /tmp is too small.
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    shutil.rmtree(folder)
+    return done.stderr[-2000:] if done.returncode else None
 
 
 def text_of(path: str, room: int) -> str | None:
@@ -71,16 +100,24 @@ def kept(output: IO[bytes]) -> str:
 
 
 def main() -> None:
-    request = json.load(sys.stdin)
+    request = json.loads(sys.stdin.buffer.readline())
     for file in request["files"]:
         path = Path(file["path"])
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(file["text"], "utf-8")
+    command, environment = request["command"], dict(os.environ)
+    if request.get("archives"):
+        if problem := install(request["archives"], sys.stdin.buffer):
+            command = 'echo "The packages could not be installed: $PROBLEM" >&2; exit 1'
+            environment["PROBLEM"] = problem
+        site = PACKAGES / "site"
+        environment |= {"PYTHONPATH": str(site), "PATH": f"{site}/bin:{os.environ['PATH']}"}
     # Files, not pipes: a flood fills the VM's small /tmp instead of our memory, and a process
     # that stays behind cannot keep us waiting.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         process = subprocess.Popen(  # noqa: S603
-            ["bash", "-c", request["command"]],  # noqa: S607
+            ["bash", "-c", command],  # noqa: S607
+            env=environment,
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=err,

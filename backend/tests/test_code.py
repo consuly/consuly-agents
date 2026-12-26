@@ -89,6 +89,15 @@ def test_it_writes_the_files_and_shows_what_happened(runner: Any) -> None:
     assert list(runner.VMS.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    "command", ["false; echo hidden", "false | tail -1", "(exit 1)\necho hidden"]
+)
+def test_a_failure_cannot_be_hidden_by_accident(runner: Any, command: str) -> None:
+    output = use(tool(runner), program(command))
+    assert output == ToolOutput(False, "Exit code 1")
+    assert use(tool(runner), program(f"{{ {command}\n}} || true; echo on")).succeeded
+
+
 def test_a_command_ends_at_its_time_limit(runner: Any) -> None:
     begun = time.monotonic()
     command = "echo started; (setsid sleep 30 &); sleep 30"
@@ -194,7 +203,7 @@ def test_forged_files_are_not_stored(
     runner: Any, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
 ) -> None:
     answer = json.loads(forged(files=[{"path": p, "text": t} for p, t in files.items()]))
-    monkeypatch.setattr(runner, "run", lambda request, caller: answer)
+    monkeypatch.setattr(runner, "run", lambda *_: answer)
     output = use(tool(runner), program("true"))
     assert output.files == {}
 
@@ -298,7 +307,10 @@ def test_too_much_or_invalid_text_is_refused() -> None:
         ({"command": ["a"]}, 400),
         ({"files": [{"path": "a"}]}, 400),
         ({"files": None}, 400),
-        ({"command": "x" * 8_000_001}, 413),
+        ({"archives": [{"name": "a-1-py3-none-any.whl", "bytes": 1}]}, 400),
+        ({"archives": [{"name": "../a.whl", "bytes": 0}]}, 400),
+        ({"archives": [{"name": "a.whl", "bytes": -1}, {"name": "b.whl", "bytes": 1}]}, 400),
+        ({"command": "x" * 110_000_001}, 413),
     ],
 )
 def test_the_runner_does_not_trust_its_caller(
@@ -352,7 +364,7 @@ def test_the_admin_decides_whether_code_runs(tmp_path: Path) -> None:
     assert code.needs_approval
     assert code.max_seconds > 90
     assert "90 seconds" in code.description
-    assert "exit code 0" in code.description
+    assert "first failure" in code.description
     for wrong in ("timeout_seconds = 301", "max_output_bytes = 1000000", 'image = "other"'):
         file.write_text(f'[code]\nmode = "approval"\n{wrong}')
         with pytest.raises(ValidationError):

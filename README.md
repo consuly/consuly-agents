@@ -107,6 +107,8 @@ stored files that it names:
 api $url/objectives/OBJECTIVE/files/IDENTIFIER
 ```
 
+A list in `packages` can be read in the same way.
+
 [ADR 0009](docs/adr/0009-tools.md) and [ADR 0010](docs/adr/0010-approval-and-email.md) say what this protects against and
 what it does not.
 
