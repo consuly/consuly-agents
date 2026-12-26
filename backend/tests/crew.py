@@ -72,7 +72,10 @@ class CrewTeam(Team):
 
 @asynccontextmanager
 async def crew_team(
-    url: str, models: ScriptedModels, budget: Budget | None = None
+    url: str,
+    models: ScriptedModels,
+    budget: Budget | None = None,
+    workers: Sequence[str] = ("model-1", "model-2"),
 ) -> AsyncIterator[CrewTeam]:
     engine = create_async_engine(url)
     redactor = Redactor([SECRET])
@@ -80,7 +83,7 @@ async def crew_team(
     work = Collaboration(database, redactor)
     runner = Runner(Run(database, work, models, retry_seconds=0.02), url)
     planner = Agent(uuid4(), "planner", Role.PLANNER, "plan-model")
-    workers = [Agent(uuid4(), n, Role.WORKER, n) for n in ("model-1", "model-2")]
+    crew = [Agent(uuid4(), n, Role.WORKER, n) for n in workers]
     reviewer = Agent(uuid4(), "reviewer", Role.REVIEWER, "review-model")
     goal = objective()
     team = CrewTeam(
@@ -88,16 +91,16 @@ async def crew_team(
         database,
         work,
         planner,
-        workers[0],
+        crew[0],
         reviewer,
         replace(goal, budget=budget) if budget else goal,
         runner=runner,
         models=models,
-        crew=Crew(planner.id, tuple(w.id for w in workers), reviewer.id),
+        crew=Crew(planner.id, tuple(w.id for w in crew), reviewer.id),
     )
     await runner.open()
     try:
-        for member in (planner, *workers, reviewer):
+        for member in (planner, *crew, reviewer):
             await work.register_agent(PERSON, member)
         await work.define_objective(PERSON, team.objective)
         yield team
@@ -111,11 +114,12 @@ def run_crew(
     test: Callable[[CrewTeam], Awaitable[None]],
     script: Script = default_script,
     budget: Budget | None = None,
+    workers: Sequence[str] = ("model-1", "model-2"),
 ) -> None:
     async def main() -> None:
         async with (
             asyncio.timeout(30),
-            crew_team(urls[1], ScriptedModels(script), budget) as team,
+            crew_team(urls[1], ScriptedModels(script), budget, workers) as team,
         ):
             await test(team)
 

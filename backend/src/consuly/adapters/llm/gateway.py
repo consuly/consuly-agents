@@ -8,6 +8,13 @@ from typing import Any
 
 from pydantic import TypeAdapter
 from pydantic_ai.direct import model_request
+from pydantic_ai.exceptions import (
+    ModelConnectionError,
+    ModelQuotaExceededError,
+    ModelRateLimitError,
+    ModelRequestRejectedError,
+    ModelUnavailableError,
+)
 from pydantic_ai.messages import ModelRequest, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.models.anthropic import AnthropicModel
@@ -27,7 +34,7 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RequestUsage
 
 from consuly.adapters.llm.config import ModelSpec, Provider
-from consuly.application.ports import CallLimit, Reply
+from consuly.application.ports import CallLimit, ModelBusy, ModelRefused, Reply
 from consuly.domain.events import ModelUsage
 
 # Always set explicitly. Otherwise the SDKs read variables such as OPENAI_BASE_URL,
@@ -131,14 +138,24 @@ class PydanticAIGateway:
         settings = ModelSettings(max_tokens=max_output_tokens, max_retries=0)
         if target.extra_body:
             settings["extra_body"] = dict(target.extra_body)
-        response = await model_request(
-            target.model,
-            [ModelRequest.user_text_prompt(prompt, instructions=instructions)],
-            model_settings=settings,
-            model_request_parameters=ModelRequestParameters(
-                output_mode="tool", output_tools=[tool], allow_text_output=False
-            ),
-        )
+        # Only the type of an error goes on: its text can contain the prompt.
+        try:
+            response = await model_request(
+                target.model,
+                [ModelRequest.user_text_prompt(prompt, instructions=instructions)],
+                model_settings=settings,
+                model_request_parameters=ModelRequestParameters(
+                    output_mode="tool", output_tools=[tool], allow_text_output=False
+                ),
+            )
+        except (ModelRateLimitError, ModelUnavailableError) as error:
+            raise ModelBusy(type(error).__name__, error.retry_after) from None
+        except (ModelQuotaExceededError, ModelRequestRejectedError) as error:
+            raise ModelRefused(type(error).__name__) from None
+        except ModelConnectionError as error:
+            if error.phase in ("pool", "connect"):  # The request was never sent.
+                raise ModelBusy(type(error).__name__) from None
+            raise
         value = None
         for call in response.tool_calls:
             if call.tool_name == tool.name:
@@ -159,6 +176,7 @@ class PydanticAIGateway:
                 output_tokens=response.usage.output_tokens if measured else None,
                 cost_usd=_cost(target.provider, response),
             ),
+            cut_off=response.finish_reason == "length",
         )
 
     def _target(self, model: str) -> ConfiguredModel:

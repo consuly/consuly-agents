@@ -707,6 +707,21 @@
             "title": "Cost Usd",
             "type": "string"
           },
+          "running_cost_usd": {
+            "default": "0",
+            "title": "Running Cost Usd",
+            "type": "string"
+          },
+          "running_seconds": {
+            "default": 0,
+            "title": "Running Seconds",
+            "type": "integer"
+          },
+          "running_tokens": {
+            "default": 0,
+            "title": "Running Tokens",
+            "type": "integer"
+          },
           "seconds": {
             "title": "Seconds",
             "type": "integer"
@@ -733,6 +748,7 @@
           "criteria_met",
           "criteria_not_met",
           "budget_spent",
+          "no_progress",
           "stopped",
           "failed"
         ],

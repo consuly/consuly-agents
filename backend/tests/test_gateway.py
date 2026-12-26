@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import models
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -22,7 +23,7 @@ from consuly.adapters.llm.gateway import (
     PydanticAIGateway,
     build_model,
 )
-from consuly.application.ports import Reply
+from consuly.application.ports import ModelBusy, ModelRefused, Reply
 
 models.ALLOW_MODEL_REQUESTS = False  # no test may reach a real provider
 
@@ -212,6 +213,60 @@ def test_the_keys_example_names_every_key_and_holds_none() -> None:
     files = (EXAMPLE, EXAMPLE.with_name("models.openrouter.example.toml"))
     used = {s.api_key_env for f in files for s in load_models(f).values() if s.api_key_env}
     assert names == {f"{name}=" for name in used}
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (429, ModelBusy),
+        (503, ModelBusy),
+        (400, ModelRefused),
+        (401, ModelRefused),
+        (402, ModelRefused),
+        (404, ModelRefused),
+        (500, ModelHTTPError),  # It may have been charged.
+        (None, ModelBusy),  # Nothing listens there.
+    ],
+)
+def test_errors_say_whether_to_wait_and_hold_no_content(
+    monkeypatch: pytest.MonkeyPatch, status: int | None, error: type[Exception]
+) -> None:
+    requests = 0
+
+    class Failing(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            nonlocal requests
+            requests += 1
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = b'{"error": {"message": "you sent: Hi"}}'
+            self.send_response(status or 0)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Retry-After", "7")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setattr(models, "ALLOW_MODEL_REQUESTS", True)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Failing) as server:
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        if status:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        else:
+            server.server_close()
+        spec = ModelSpec(provider=Provider.OPENAI_COMPATIBLE, model="m", base_url=url)
+        with pytest.raises(error) as raised:
+            ask(PydanticAIGateway.from_specs({"m": spec}, {}))
+        if status:
+            server.shutdown()
+    assert requests == (1 if status else 0)
+    if isinstance(raised.value, ModelBusy | ModelRefused):
+        assert "Hi" not in str(raised.value)
+    if isinstance(raised.value, ModelBusy) and status:
+        assert raised.value.retry_after == 7
 
 
 def test_unknown_alias_is_refused() -> None:

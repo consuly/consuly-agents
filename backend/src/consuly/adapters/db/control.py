@@ -8,12 +8,14 @@ from sqlalchemy import (
     BigInteger,
     Column,
     DateTime,
+    FetchedValue,
     Numeric,
     Row,
     String,
     Table,
     Text,
     Uuid,
+    and_,
     cast,
     exists,
     func,
@@ -52,8 +54,13 @@ reservations = Table(
     Column("used_tokens", BigInteger),
     Column("used_cost_usd", Numeric),
     Column("used_seconds", BigInteger),
+    Column("created_at", DateTime(timezone=True), server_default=FetchedValue()),
     Column("settled_at", DateTime(timezone=True)),
 )
+
+# An action has a time limit. If it is not settled this long after it, its process died,
+# and waiting for it would never end.
+_GRACE_SECONDS = 30
 
 
 # An advisory lock, because it queues fairly. Row locks let new actions overtake a
@@ -125,6 +132,10 @@ class PostgresBudget:
         lock_key = func.hashtextextended(f"budget:{objective_id}", 0)
         await self._connection.execute(select(func.pg_advisory_xact_lock(lock_key)))
         r = reservations.c
+        ends_by = r.created_at + func.make_interval(
+            0, 0, 0, 0, 0, 0, r.reserved_seconds + _GRACE_SECONDS
+        )
+        running = and_(r.settled_at.is_(None), ends_by > func.clock_timestamp())
         row = (
             await self._connection.execute(
                 select(
@@ -137,10 +148,13 @@ class PostgresBudget:
                         ),
                         True,
                     ),
+                    func.coalesce(func.sum(r.reserved_tokens).filter(running), 0),
+                    func.coalesce(func.sum(r.reserved_cost_usd).filter(running), 0),
+                    func.coalesce(func.sum(r.reserved_seconds).filter(running), 0),
                 ).where(r.objective_id == objective_id)
             )
         ).one()
-        return Spent(int(row[0]), row[1], int(row[2]), row[3])
+        return Spent(int(row[0]), row[1], int(row[2]), row[3], int(row[4]), row[5], int(row[6]))
 
     async def reserve(self, action: Action) -> None:
         await self._connection.execute(

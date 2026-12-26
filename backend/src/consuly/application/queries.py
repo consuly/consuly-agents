@@ -19,6 +19,7 @@ class Status(StrEnum):
     CRITERIA_MET = "criteria_met"
     CRITERIA_NOT_MET = "criteria_not_met"
     BUDGET_SPENT = "budget_spent"
+    NO_PROGRESS = "no_progress"
     STOPPED = "stopped"
     FAILED = "failed"
 

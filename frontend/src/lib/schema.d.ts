@@ -558,6 +558,21 @@ export interface components {
             cost_is_complete: boolean;
             /** Cost Usd */
             cost_usd: string;
+            /**
+             * Running Cost Usd
+             * @default 0
+             */
+            running_cost_usd: string;
+            /**
+             * Running Seconds
+             * @default 0
+             */
+            running_seconds: number;
+            /**
+             * Running Tokens
+             * @default 0
+             */
+            running_tokens: number;
             /** Seconds */
             seconds: number;
             /** Tokens */
@@ -567,7 +582,7 @@ export interface components {
          * Status
          * @enum {string}
          */
-        Status: "not_started" | "running" | "paused" | "criteria_met" | "criteria_not_met" | "budget_spent" | "stopped" | "failed";
+        Status: "not_started" | "running" | "paused" | "criteria_met" | "criteria_not_met" | "budget_spent" | "no_progress" | "stopped" | "failed";
         /** Target */
         Target: {
             /**

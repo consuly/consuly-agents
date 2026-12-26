@@ -7,12 +7,12 @@ from uuid import UUID
 from dbos import DBOS, SetWorkflowID, WorkflowHandleAsync
 from dbos import error as dbos_error
 
-from consuly.application.run import MAX_ROUNDS, Crew, ModelFailed, Outcome, Run
+from consuly.application.run import MAX_ROUNDS, MAX_TURNS, Crew, ModelFailed, Outcome, Run
 from consuly.domain.control import BudgetExceeded, Stopped
 from consuly.domain.events import Actor
 
 # DBOS only resumes work of the same version. Change it when the order of steps changes.
-WORKFLOW_VERSION = "1"
+WORKFLOW_VERSION = "2"
 
 
 class StepFailed(Exception):
@@ -60,8 +60,9 @@ class Runner:
             return await _safely(run.work(UUID(objective), UUID(task), position, turn))
 
         @step
-        async def review(objective: str, round: int) -> bool | str:
-            return await _safely(run.review(UUID(objective), round))
+        async def review(objective: str, round: int) -> str | None:
+            outcome = await _safely(run.review(UUID(objective), round))
+            return None if outcome is None else str(outcome)
 
         @step
         async def end(objective: str, outcome: str) -> None:
@@ -74,7 +75,7 @@ class Runner:
                     return groups
                 for group in groups:
                     waiting = list(enumerate(group))
-                    for turn in range(workers):
+                    for turn in range(min(workers, MAX_TURNS)):
                         # All steps of a turn start in a fixed order, as DBOS requires.
                         results = await asyncio.gather(
                             *(work(objective, task, position, turn) for position, task in waiting)
@@ -83,11 +84,9 @@ class Runner:
                             if isinstance(result, str):
                                 return result
                         waiting = [w for w, done in zip(waiting, results, strict=True) if not done]
-                met = await review(objective, round)
-                if met is True:
-                    return Outcome.CRITERIA_MET
-                if isinstance(met, str):
-                    return met
+                outcome = await review(objective, round)
+                if outcome is not None:
+                    return outcome
             return Outcome.CRITERIA_NOT_MET
 
         @DBOS.workflow()
