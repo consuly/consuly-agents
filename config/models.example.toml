@@ -9,12 +9,15 @@
 #   max_parallel = 50         calls at the same time. Set what your provider account allows.
 #   max_output_tokens = 4096  a planner of 150 tasks needs about 16000, if the model allows it.
 #   max_seconds = 120         for one call. Raise it together with the output.
+#   images = false            true if the model can see. Its workers can then use the tool
+#                             screenshot, and its reviewers see those pictures.
 # Every call reserves its maximum from the budget of the objective.
 
 [models.claude]
 provider = "anthropic"
 model = "claude-opus-5-6"
 api_key_env = "ANTHROPIC_API_KEY"
+images = true
 
 [models.gpt]
 provider = "openai"

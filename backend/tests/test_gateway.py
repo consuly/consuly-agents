@@ -10,7 +10,14 @@ import pytest
 from pydantic import ValidationError
 from pydantic_ai import models
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import (
+    BinaryContent,
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -24,7 +31,7 @@ from consuly.adapters.llm.gateway import (
     build_model,
 )
 from consuly.adapters.tools.config import load_tools
-from consuly.application.ports import ModelBusy, ModelRefused, Reply, ToolRequest
+from consuly.application.ports import ModelBusy, ModelRefused, Picture, Reply, ToolRequest
 from tools import FakeTool
 
 models.ALLOW_MODEL_REQUESTS = False  # no test may reach a real provider
@@ -175,6 +182,30 @@ def test_limit_is_never_below_the_text_and_knows_public_prices() -> None:
     unknown = gateway(Provider.OPENAI_COMPATIBLE, TestModel())
     limit = unknown.limit("m", instructions="", prompt="x", answer=City)
     assert limit.cost_usd is None
+
+
+def test_images_come_before_the_prompt_and_are_reserved() -> None:
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        [part] = messages[0].parts
+        assert isinstance(part, UserPromptPart)
+        assert part.content == ["picture-1:", BinaryContent(b"png", media_type="image/png"), "Hi"]
+        return ModelResponse(parts=[ToolCallPart("answer", {"name": "Singapore", "population": 6})])
+
+    model = gateway(Provider.OPENAI, FunctionModel(reply))
+    images = {"picture-1": Picture(b"png", 1280, 3000)}
+    result = asyncio.run(model.ask("m", instructions="", prompt="Hi", answer=City, images=images))
+    assert result.value == City("Singapore", 6)
+    alone = model.limit("m", instructions="", prompt="Hi", answer=City).tokens
+    # OpenAI's highest published rate for this size: 40 x 94 patches, 2.46 tokens for each.
+    seen = model.limit("m", instructions="", prompt="Hi", answer=City, images=images).tokens
+    assert seen - alone >= 40 * 94 * 2.46
+
+
+def test_a_model_sees_images_only_if_the_file_says_so() -> None:
+    specs = load_models(EXAMPLE.with_name("models.openrouter.example.toml"))
+    env = {"OPENROUTER_API_KEY": "test-key"}
+    assert PydanticAIGateway.from_specs(specs, env).sees_images("haiku")
+    assert not gateway(Provider.OPENAI, TestModel()).sees_images("m")
 
 
 def test_openrouter_example_sends_its_extra_fields(monkeypatch: pytest.MonkeyPatch) -> None:

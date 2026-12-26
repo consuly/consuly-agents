@@ -43,6 +43,7 @@ class Email:
     arguments: type = field(default=Letter, init=False)
     max_seconds: int = field(default=60, init=False)
     repeatable: bool = field(default=False, init=False)
+    shows_images: bool = field(default=False, init=False)
     _places: asyncio.Semaphore = field(
         default_factory=lambda: asyncio.Semaphore(_MAX_PARALLEL), init=False, repr=False
     )

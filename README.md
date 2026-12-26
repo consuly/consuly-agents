@@ -107,7 +107,11 @@ stored files that it names:
 api $url/objectives/OBJECTIVE/files/IDENTIFIER
 ```
 
-A list in `packages` can be read in the same way.
+A list in `packages` can be read in the same way. With `screenshot`, workers can look at the pages they build, and so can you:
+
+```sh
+api $url/objectives/OBJECTIVE/images/IDENTIFIER > page.png
+```
 
 [ADR 0009](docs/adr/0009-tools.md) and [ADR 0010](docs/adr/0010-approval-and-email.md) say what this protects against and
 what it does not.

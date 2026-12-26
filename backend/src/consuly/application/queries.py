@@ -1,5 +1,6 @@
 """What people can look up while agents work, and afterwards."""
 
+import base64
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -99,6 +100,14 @@ class Queries:
             raise Unknown("no files are stored for this use")
         files: dict[str, str] = json.loads(stored.files)
         return files
+
+    async def image(self, objective_id: UUID, call_id: UUID) -> bytes:
+        """The picture that a tool use made, as a PNG."""
+        async with self._database.transaction() as tx:
+            stored = await tx.records.stored_image(objective_id, call_id)
+        if stored is None:
+            raise Unknown("no image is stored for this use")
+        return base64.b64decode(stored.png)
 
     async def waiting_calls(self) -> Sequence[WaitingCall]:
         async with self._database.transaction() as tx:

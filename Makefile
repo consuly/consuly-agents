@@ -24,6 +24,7 @@ check-backend:
 	$(UV) mypy --strict tests
 	$(UV) mypy --strict ../examples/customers/run.py
 	$(UV) mypy --strict ../deploy/sandbox/runner.py ../deploy/sandbox/test_host.py ../deploy/sandbox/image/entry.py
+	$(UV) mypy --strict ../deploy/sandbox/image/screenshot.py
 	$(UV) lint-imports
 
 check-frontend:

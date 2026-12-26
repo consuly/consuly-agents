@@ -10,6 +10,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     FetchedValue,
+    Integer,
     Numeric,
     Row,
     Table,
@@ -39,6 +40,7 @@ from consuly.domain.models import (
     Review,
     Role,
     StoredFiles,
+    StoredImage,
     Task,
     ToolCall,
     ToolDecision,
@@ -134,6 +136,13 @@ stored_files = _table(
     Column("tool_call_id", Uuid),
     Column("paths", ARRAY(Text)),
     Column("files", Text),
+)
+stored_images = _table(
+    "stored_images",
+    Column("tool_call_id", Uuid),
+    Column("width", Integer),
+    Column("height", Integer),
+    Column("png", Text),
 )
 
 
@@ -231,6 +240,7 @@ class PostgresRecords:
 
         decisions, results = await by_call(tool_decisions), await by_call(tool_results)
         files = await by_call(stored_files, stored_files.c.tool_call_id, stored_files.c.paths)
+        images = await by_call(stored_images, stored_images.c.tool_call_id)
         return [
             ToolUse(
                 _tool_call(row),
@@ -238,6 +248,7 @@ class PostgresRecords:
                 _tool_decision(decisions[row.id]) if row.id in decisions else None,
                 _tool_result(results[row.id]) if row.id in results else None,
                 files[row.id].paths if row.id in files else (),
+                row.id in images,
             )
             for row in calls
         ]
@@ -285,18 +296,26 @@ class PostgresRecords:
             *map(_tool_decision, await self._rows(objective_id, tool_decisions, *path)),
             *map(_tool_result, await self._rows(objective_id, tool_results, *path)),
             *map(_stored_files, await self._rows(objective_id, stored_files, *path)),
+            *map(_stored_image, await self._rows(objective_id, stored_images, *path)),
         ]
 
     async def stored_files(self, objective_id: UUID, call_id: UUID) -> StoredFiles | None:
+        row = await self._left_by(stored_files, objective_id, call_id)
+        return _stored_files(row) if row else None
+
+    async def stored_image(self, objective_id: UUID, call_id: UUID) -> StoredImage | None:
+        row = await self._left_by(stored_images, objective_id, call_id)
+        return _stored_image(row) if row else None
+
+    async def _left_by(self, table: Table, objective_id: UUID, call_id: UUID) -> Row[Any] | None:
         query = (
-            select(stored_files)
-            .join(tool_calls, stored_files.c.tool_call_id == tool_calls.c.id)
+            select(table)
+            .join(tool_calls, table.c.tool_call_id == tool_calls.c.id)
             .join(attempts, tool_calls.c.attempt_id == attempts.c.id)
             .join(tasks, attempts.c.task_id == tasks.c.id)
             .where(tool_calls.c.id == call_id, tasks.c.objective_id == objective_id)
         )
-        row = (await self._connection.execute(query)).first()
-        return _stored_files(row) if row else None
+        return (await self._connection.execute(query)).first()
 
     async def _tool_summaries(self, objective_id: UUID) -> Sequence[ToolSummary]:
         status = case(
@@ -310,12 +329,14 @@ class PostgresRecords:
                 tool_calls.c.tool,
                 status,
                 func.coalesce(stored_files.c.paths, []),
+                stored_images.c.id.is_not(None),
             )
             .join(attempts, tool_calls.c.attempt_id == attempts.c.id)
             .join(tasks, attempts.c.task_id == tasks.c.id)
             .outerjoin(tool_decisions, tool_decisions.c.tool_call_id == tool_calls.c.id)
             .outerjoin(tool_results, tool_results.c.tool_call_id == tool_calls.c.id)
             .outerjoin(stored_files, stored_files.c.tool_call_id == tool_calls.c.id)
+            .outerjoin(stored_images, stored_images.c.tool_call_id == tool_calls.c.id)
             .where(tasks.c.objective_id == objective_id)
             .order_by(tool_calls.c.created_at, tool_calls.c.id)
         )
@@ -403,6 +424,10 @@ def _stored_files(row: Row[Any]) -> StoredFiles:
     return StoredFiles(row.id, row.tool_call_id, tuple(row.paths), row.files)
 
 
+def _stored_image(row: Row[Any]) -> StoredImage:
+    return StoredImage(row.id, row.tool_call_id, row.width, row.height, row.png)
+
+
 def _to_row(
     record: Record,
 ) -> tuple[Table, dict[str, Any]]:
@@ -483,4 +508,11 @@ def _to_row(
                 "tool_call_id": record.call_id,
                 "paths": list(record.paths),
                 "files": record.files,
+            }
+        case StoredImage():
+            return stored_images, {
+                "tool_call_id": record.call_id,
+                "width": record.width,
+                "height": record.height,
+                "png": record.png,
             }

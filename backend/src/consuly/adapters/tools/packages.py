@@ -147,6 +147,7 @@ class Packages:
     arguments: type = field(default=Wanted, init=False)
     max_seconds: int = field(default=150, init=False)
     repeatable: bool = field(default=True, init=False)
+    shows_images: bool = field(default=False, init=False)
     _places: asyncio.Semaphore = field(
         default_factory=lambda: asyncio.Semaphore(2), init=False, repr=False
     )

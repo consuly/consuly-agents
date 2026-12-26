@@ -5,6 +5,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Protocol
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from consuly.domain.models import (
     Report,
     Review,
     StoredFiles,
+    StoredImage,
     Task,
     ToolCall,
     ToolDecision,
@@ -37,6 +39,7 @@ type Record = (
     | ToolDecision
     | ToolResult
     | StoredFiles
+    | StoredImage
 )
 
 
@@ -58,12 +61,25 @@ class ModelRefused(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class Picture:
+    """A PNG. Untrusted: text in it can try to give instructions."""
+
+    png: bytes
+    width: int
+    height: int
+
+
+NO_IMAGES: Mapping[str, Picture] = MappingProxyType({})
+
+
+@dataclass(frozen=True, slots=True)
 class ToolOutput:
     succeeded: bool
     text: str
     """Untrusted. If it failed, why, written for the agent."""
     files: Mapping[str, str] = field(default_factory=dict)
     """Untrusted text by path, to store for later uses."""
+    image: Picture | None = None
 
 
 class Tool(Protocol):
@@ -103,6 +119,11 @@ class Tool(Protocol):
     @property
     def repeatable(self) -> bool:
         """False if a second try after a crash could do harm, as with an email."""
+        ...
+
+    @property
+    def shows_images(self) -> bool:
+        """Whether it is only useful to a model that can see."""
         ...
 
     @property
@@ -158,6 +179,8 @@ class ModelGateway(Protocol):
     @property
     def aliases(self) -> Sequence[str]: ...
 
+    def sees_images(self, model: str) -> bool: ...
+
     def slot(self, model: str) -> AbstractAsyncContextManager[None]:
         """Waits until this model may take one more call, and holds that place."""
         ...
@@ -170,6 +193,7 @@ class ModelGateway(Protocol):
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> CallLimit: ...
 
     async def ask[T](
@@ -180,10 +204,12 @@ class ModelGateway(Protocol):
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> Reply[T]:
         """Makes one request, without retries, so that every request is counted.
 
-        The model gives its answer, or asks for one of the tools. It never runs them.
+        The model gives its answer, or asks for one of the tools. It never runs them. It sees each
+        image after its name.
 
         Raises ModelBusy or ModelRefused, with a reason that holds no content, only if
         nothing was charged. After any other error, assume that it was.
@@ -223,6 +249,7 @@ class ToolUse:
     result: ToolResult | None
     paths: Sequence[str] = ()
     """The files it left behind."""
+    has_image: bool = False
 
     @property
     def is_open(self) -> bool:
@@ -250,6 +277,7 @@ class ToolSummary:
     """An outcome, or "open"."""
     paths: Sequence[str] = ()
     """The files it left behind."""
+    has_image: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,11 +340,15 @@ class Records(Protocol):
         ...
 
     async def tool_records(self, objective_id: UUID) -> Sequence[Record]:
-        """Every tool call, decision, result and set of files, with their full text."""
+        """Every tool call, decision, result, set of files and image, with their full text."""
         ...
 
     async def stored_files(self, objective_id: UUID, call_id: UUID) -> StoredFiles | None:
         """What a call left behind, if it belongs to this objective."""
+        ...
+
+    async def stored_image(self, objective_id: UUID, call_id: UUID) -> StoredImage | None:
+        """The picture that a call made, if it belongs to this objective."""
         ...
 
 

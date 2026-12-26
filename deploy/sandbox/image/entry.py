@@ -26,6 +26,7 @@ MAX_FILES = 200
 MAX_FILES_SIZE = 1_000_000
 """As JSON, for all files together."""
 SKIPPED = {
+    ".consuly-site",  # What screenshot.py shows. Only its picture goes back.
     ".git",
     ".mypy_cache",
     ".pytest_cache",

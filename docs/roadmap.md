@@ -10,7 +10,7 @@ Order matters more than dates. Each milestone needs its safety conditions from t
    customer records from three systems, using synthetic data.
 3. **Visibility:** live objective view, cost per model, ledger export and verification.
 4. **Tools:** `ping`, `fetch`, `email`, approval by a person, `code` in isolated VMs, files that agents
-   pass on, and packages from PyPI and npm are done. Next: page snapshots and browsing, then MCP tools. Permissions come from a config file. Each action is proposed by a model, approved
+   pass on, packages from PyPI and npm, and pictures of pages that agents build are done. Next: browsing public sites, then MCP tools. Permissions come from a config file. Each action is proposed by a model, approved
    by a rule or a person, executed by tested code, and reversible where possible.
 5. **Shared knowledge:** search over confirmed findings. PostgreSQL full-text first, then
    `pgvector` if measurements show that it helps.

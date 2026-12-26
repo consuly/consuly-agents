@@ -4,7 +4,7 @@
 # Consuly does not know OpenRouter's prices, so only tokens and time limit a run. Set a credit limit
 # on the key itself.
 #
-# max_parallel, max_output_tokens and max_seconds are described in models.example.toml.
+# max_parallel, max_output_tokens, max_seconds and images are described in models.example.toml.
 #
 # reasoning: thinking is off, because it can use up the output limit or clash with typed answers.
 # require_parameters: only use hosts that support everything Consuly sends.
@@ -16,6 +16,7 @@ provider = "openai-compatible"
 model = "deepseek/deepseek-v4.1-flash-1214"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"
+images = true
 
 [models.deepseek.extra_body]
 reasoning = { effort = "none" }
@@ -26,6 +27,7 @@ provider = "openai-compatible"
 model = "anthropic/claude-haiku-5.5"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"
+images = true
 
 [models.haiku.extra_body]
 reasoning = { effort = "none" }

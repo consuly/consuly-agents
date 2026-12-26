@@ -168,6 +168,12 @@ class CodeModule(Module):
     """Of each use, stdout and stderr together. Models get it in their prompt."""
 
 
+class ScreenshotModule(Module):
+    """Uses the sandbox of `code`, and does not exist without it."""
+
+    max_uses: int = Field(default=50, ge=1)
+
+
 class ToolsFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
@@ -176,6 +182,7 @@ class ToolsFile(BaseModel):
     email: EmailModule = EmailModule()
     code: CodeModule = CodeModule()
     packages: PackagesModule = PackagesModule()
+    screenshot: ScreenshotModule = ScreenshotModule()
 
     @property
     def secrets(self) -> list[str]:

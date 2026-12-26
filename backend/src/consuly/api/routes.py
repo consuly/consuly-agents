@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from consuly.adapters.workflows.runner import Runner
@@ -221,6 +221,18 @@ async def get_stored_files(request: Request, id: UUID, call_id: UUID) -> Mapping
     """The files that a tool use left behind, by path. Agents wrote them. A request that waits for
     approval names the uses it would start from in `start_from`."""
     return await _services(request).queries.stored_files(id, call_id)
+
+
+@router.get(
+    "/objectives/{id}/images/{call_id}",
+    operation_id="getStoredImage",
+    response_class=Response,
+    responses={200: {"content": {"image/png": {}}}},
+)
+async def get_stored_image(request: Request, id: UUID, call_id: UUID) -> Response:
+    """The picture that a tool use made of a page. Agents wrote that page."""
+    image = await _services(request).queries.image(id, call_id)
+    return Response(image, media_type="image/png")
 
 
 @router.get("/approvals", operation_id="listApprovals")

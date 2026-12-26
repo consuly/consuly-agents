@@ -166,6 +166,7 @@ class _WebTool:
     arguments: type = field(default=Page, init=False)
     max_seconds: int = field(default=MAX_SECONDS, init=False)
     repeatable: bool = field(default=True, init=False)
+    shows_images: bool = field(default=False, init=False)
 
     @property
     def max_uses(self) -> int:
