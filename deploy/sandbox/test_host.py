@@ -12,6 +12,7 @@ import platform
 import socket
 import subprocess
 import sys
+import tarfile
 import time
 import zipfile
 from collections.abc import Callable
@@ -102,6 +103,30 @@ def packages() -> tuple[bool, object]:
     return r.get("stdout") == "42\nran\nlo\n" and denied == 2, str(r)[:300]
 
 
+def node_packages() -> tuple[bool, object]:
+    """Found by both kinds of import, with their commands, and without their install scripts."""
+    about = {"name": "@s/hi", "version": "1.0.0", "main": "a.js", "bin": {"hi": "cli.js"}}
+    about["scripts"] = {"install": "touch /work/installed"}
+    files = {
+        "package.json": json.dumps(about),
+        "a.js": "module.exports = 42",
+        "cli.js": "#!/usr/bin/env node\nconsole.log('hi', require('./a.js'))",
+    }
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, text in files.items():
+            item = tarfile.TarInfo(f"package/{path}")
+            item.size = len(text)
+            archive.addfile(item, io.BytesIO(text.encode()))
+    command = (
+        "echo 'import x from \"@s/hi\"; console.log(x)' > a.mjs; node a.mjs; "
+        "node -p 'require(\"@s/hi\")'; hi; ls"
+    )
+    response = send(command, 20, {}, {"node_modules/@s/hi": data.getvalue()}).getresponse()
+    r = json.loads(response.read())
+    return r.get("stdout") == "42\n42\nhi 42\na.mjs\nnode_modules\n", str(r)[:300]
+
+
 def own_kernel() -> tuple[bool, object]:
     r = run("uname -r; id -u; grep CapEff /proc/self/status")
     kernel, user, _, capabilities = r["stdout"].split()
@@ -188,6 +213,7 @@ CASES: list[Callable[[], tuple[bool, object]]] = [
     works,
     files_come_back,
     packages,
+    node_packages,
     own_kernel,
     no_network,
     no_host_files,

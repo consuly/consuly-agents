@@ -2,7 +2,7 @@
 """Runs agent code in Kata VMs. A root service, reached only through its Unix socket.
 
 It can start VMs, so it amounts to root. That is why it takes nothing from a caller but files, a
-command, Python packages and a time limit, and why everything else is fixed here. See
+command, packages and a time limit, and why everything else is fixed here. See
 docs/adr/0011-sandbox.md.
 
 POST /run  {"files": [{"path", "text"}], "command", "seconds", "archives": [{"name", "bytes"}]}
@@ -62,8 +62,11 @@ START_SECONDS = 45
 """For the VM to start and to answer, beyond the time that the command gets."""
 REMOVE_SECONDS = 15
 MAX_REQUEST = 110_000_000
-MAX_ARCHIVES = 100
-ARCHIVE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+!-]{0,190}\.whl")
+MAX_ARCHIVES = 400
+ARCHIVE = re.compile(
+    r"[A-Za-z0-9_][A-Za-z0-9._+!-]{0,190}\.whl"
+    r"|(/?node_modules/(@[A-Za-z0-9~_-][A-Za-z0-9~._-]*/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*){1,10}"
+)
 MAX_RESULT = 4_000_000
 MAX_NOTES = 10_000
 

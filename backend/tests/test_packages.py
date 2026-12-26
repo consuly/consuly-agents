@@ -4,10 +4,13 @@ The registry is a small one on this computer. Nothing here reaches PyPI.
 """
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
+import shutil
 import sys
+import tarfile
 import tempfile
 import threading
 import zipfile
@@ -37,6 +40,7 @@ from crew import CrewTeam, default_script, run_crew
 from test_code import program
 from test_code import runner as runner
 
+needs_npm = pytest.mark.skipif(shutil.which("npm") is None, reason="npm is not installed")
 OLD = datetime.now(UTC) - timedelta(days=30)
 
 
@@ -56,9 +60,22 @@ def wheel(name: str, version: str, needs: Sequence[str] = (), content: str = "")
     return data.getvalue()
 
 
+def node_archive(name: str, version: str, files: dict[str, str], **about: Any) -> bytes:
+    files = {"package.json": json.dumps({"name": name, "version": version, **about}), **files}
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, text in files.items():
+            item = tarfile.TarInfo(f"package/{path}")
+            item.size = len(text.encode())
+            archive.addfile(item, io.BytesIO(text.encode()))
+    return data.getvalue()
+
+
 @dataclass
 class Registry:
     files: dict[str, tuple[bytes, datetime]] = field(default_factory=dict)
+    node: dict[str, dict[str, Any]] = field(default_factory=dict)
+    node_files: dict[str, bytes] = field(default_factory=dict)
     asked: list[str] = field(default_factory=list)
     url: str = ""
 
@@ -73,8 +90,32 @@ class Registry:
         file = f"{name}-{version}-py3-none-any.whl"
         self.files[file] = (wheel(name, version, needs, content), uploaded)
 
+    def add_node(
+        self,
+        name: str,
+        version: str = "1.0.0",
+        files: dict[str, str] | None = None,
+        uploaded: datetime = OLD,
+        **about: Any,
+    ) -> None:
+        """`about` goes into its package.json, and into what the registry says about it."""
+        data = node_archive(name, version, files or {}, **about)
+        path = f"/npm/{name}/-/{name.split('/')[-1]}-{version}.tgz"
+        self.node_files[path] = data
+        known = self.node.setdefault(name, {"name": name, "versions": {}, "time": {}})
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+        dist = {"tarball": self.url.removesuffix("/simple") + path, "integrity": integrity}
+        known["versions"][version] = {"name": name, "version": version, "dist": dist, **about}
+        known["time"][version] = uploaded.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        known["dist-tags"] = {"latest": version}
+
     def answer(self, path: str) -> tuple[str, bytes] | None:
         self.asked.append(path)
+        if path in self.node_files:
+            return "application/octet-stream", self.node_files[path]
+        if path.startswith("/npm/"):
+            about = self.node.get(path.removeprefix("/npm/").replace("%2f", "/"))
+            return ("application/json", json.dumps(about).encode()) if about else None
         kind, _, name = path.strip("/").partition("/")
         if kind == "files" and name in self.files:
             return "application/octet-stream", self.files[name][0]
@@ -121,7 +162,8 @@ def downloader(registry: Registry, tmp_path: Path) -> Downloader:
     cache = tmp_path / "cache"
     cache.mkdir()
     python = getattr(sys, "_base_executable", sys.executable)
-    return Downloader(cache, registry.url, (python, "-I", "-m", "pip"))
+    npm = registry.url.replace("/simple", "/npm")
+    return Downloader(cache, registry.url, npm, (python, "-I", "-m", "pip"))
 
 
 @pytest.fixture
@@ -140,9 +182,9 @@ def downloads(downloader: Downloader) -> Iterator[Downloads]:
         thread.join(10)
 
 
-def use(downloads: Downloads, *packages: str, **limits: Any) -> ToolOutput:
-    tool = Packages(PackagesModule(mode=Mode.APPROVAL, **limits), downloads)
-    arguments = {"packages": list(packages)}
+def use(downloads: Downloads, *packages: str, node: Sequence[str] = ()) -> ToolOutput:
+    tool = Packages(PackagesModule(mode=Mode.APPROVAL), downloads)
+    arguments = {"packages": list(packages), "node": list(node)}
     assert tool.check(arguments) is None
     return asyncio.run(tool.run(arguments, uuid4()))
 
@@ -160,6 +202,92 @@ def test_it_lists_a_package_with_all_it_needs(registry: Registry, downloads: Dow
     assert [data for _, data in archives] == [
         registry.files[f"{n}-py3-none-any.whl"][0] for n in names
     ]
+
+
+@needs_npm
+def test_it_lists_node_packages_beside_python_ones(
+    registry: Registry, downloads: Downloads
+) -> None:
+    registry.add("python_one")
+    registry.add_node("top", dependencies={"@scope/shared": "1.0.0", "middle": "*"})
+    registry.add_node("middle", dependencies={"@scope/shared": "2.0.0"})
+    registry.add_node("@scope/shared")
+    registry.add_node("@scope/shared", "2.0.0")
+    registry.add_node("mac", os=["darwin"])
+    registry.add_node("not-linux", os=["!linux"])
+    registry.add_node("here", os=["linux"], cpu=["x64"], libc=["glibc"])
+    optional = {"mac": "1.0.0", "not-linux": "1.0.0", "here": "1.0.0"}
+    registry.add_node("chooser", optionalDependencies=optional, scripts={"install": "exit 1"})
+    output = use(downloads, "python_one==1.0", node=["top@1.0.0", "chooser@1.0.0"])
+    assert output.succeeded, output.text
+    names = [line.split("  ", 1)[1] for line in output.files[LIST].splitlines()]
+    assert names == [
+        "python_one-1.0-py3-none-any.whl",
+        "node_modules/@scope/shared  @scope/shared@1.0.0",
+        "node_modules/chooser  chooser@1.0.0",
+        "node_modules/here  here@1.0.0",
+        "node_modules/middle  middle@1.0.0",
+        "node_modules/middle/node_modules/@scope/shared  @scope/shared@2.0.0",
+        "node_modules/top  top@1.0.0",
+    ]
+    archives = dict(asyncio.run(downloads.archives(output.files[LIST])))
+    assert archives["node_modules/top"] == registry.node_files["/npm/top/-/top-1.0.0.tgz"]
+
+
+@needs_npm
+def test_node_packages_outside_the_rules_are_not_available(
+    registry: Registry, downloads: Downloads, downloader: Downloader
+) -> None:
+    def why(package: str) -> str:
+        output = use(downloads, node=[package])
+        assert not output.succeeded
+        return output.text
+
+    young = datetime.now(UTC) - timedelta(days=6)
+    registry.add_node("young", uploaded=young)
+    registry.add_node("needs-young", dependencies={"young": "1.0.0"})
+    for package in ("young@1.0.0", "needs-young@1.0.0"):
+        assert "No matching version found for young@1.0.0" in why(package)
+    assert "404" in why("missing@1.0.0")
+    registry.add_node("git", dependencies={"x": "git+https://127.0.0.1:1/x.git"})
+    assert "npm error" in why("git@1.0.0")
+    registry.add_node("mac", os=["darwin"])
+    assert "npm error" in why("mac@1.0.0") or "does not work" in why("mac@1.0.0")
+    registry.add_node("elsewhere")
+    dist = registry.node["elsewhere"]["versions"]["1.0.0"]["dist"]
+    dist["tarball"] = dist["tarball"].replace("elsewhere-", "other-")
+    assert "not an ordinary package" in why("elsewhere@1.0.0")
+    registry.add_node("swapped")
+    registry.node_files["/npm/swapped/-/swapped-1.0.0.tgz"] = b"other"
+    assert "damaged archive" in why("swapped@1.0.0")
+    assert list(downloader.cache.glob("*.tgz")) == []
+
+
+@needs_npm
+def test_large_node_packages_are_refused(
+    registry: Registry, downloads: Downloads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry.add_node("bomb", files={"a.js": " " * 2_000_000})
+    monkeypatch.setattr(service, "MAX_UNPACKED", 1_000_000)
+    assert "unpacked" in use(downloads, node=["bomb@1.0.0"]).text
+    monkeypatch.setattr(service, "MAX_BYTES", 100)
+    assert "larger than 100 bytes" in use(downloads, node=["bomb@1.0.0"]).text
+
+
+@needs_npm
+def test_a_lost_node_archive_is_downloaded_again_but_never_a_changed_one(
+    registry: Registry, downloads: Downloads, downloader: Downloader
+) -> None:
+    registry.add_node("@s/a")
+    stored = use(downloads, node=["@s/a@1.0.0"]).files[LIST]
+    [cached] = downloader.cache.iterdir()
+    cached.unlink()
+    [(name, _)] = asyncio.run(downloads.archives(stored))
+    assert name == "node_modules/@s/a"
+    cached.unlink()
+    registry.add_node("@s/a", files={"new.js": ""})
+    with pytest.raises(DownloadFailed, match="no longer available"):
+        asyncio.run(downloads.archives(stored))
 
 
 def test_new_missing_and_source_releases_are_not_available(
@@ -243,8 +371,43 @@ def test_only_names_with_exact_versions_are_possible(package: str, tmp_path: Pat
 
 
 @pytest.mark.parametrize(
+    "package",
+    [
+        "express",
+        "express@latest",
+        "express@^5.0.0",
+        "express@5",
+        "express@5.0.0 --global",
+        "express@5.0.0\n",
+        "--global@5.0.0/x",
+        "express@npm:other@5.0.0",
+        "express@https://example.com/a.tgz",
+        "github:a/b@5.0.0",
+        "../a@5.0.0",
+        "@scope@5.0.0",
+        ".bin@5.0.0",
+        "",
+    ],
+)
+def test_only_node_names_with_exact_versions_are_possible(package: str, tmp_path: Path) -> None:
+    tool = Packages(PackagesModule(mode=Mode.APPROVAL), Downloads(tmp_path / "none"))
+    assert "exact version" in str(tool.check({"node": [package]}))
+    assert tool.check({"node": ["@types/node@26.0.0-rc.1", "express@5.1.0"]}) is None
+    assert "at least one" in str(tool.check({}))
+    assert "only once" in str(tool.check({"node": ["a@1.0.0", "a@2.0.0"]}))
+
+
+@pytest.mark.parametrize(
     "stored",
-    ["", "x\n", f"{'0' * 64}  ../a.whl\n", f"{'0' * 64} a.whl\n", f"{'0' * 64}  a.whl\n" * 101],
+    [
+        "",
+        "x\n",
+        f"{'0' * 64}  node_modules/a\n",
+        f"{'0' * 64}  node_modules/../a  a@1.0.0\n",
+        f"{'0' * 64}  ../a.whl\n",
+        f"{'0' * 64} a.whl\n",
+        f"{'0' * 64}  a.whl\n" * 401,
+    ],
 )
 def test_a_damaged_list_is_refused(stored: str, tmp_path: Path) -> None:
     with pytest.raises(DownloadFailed, match="not valid"):
@@ -271,6 +434,11 @@ def test_the_admin_decides_which_packages(tmp_path: Path) -> None:
     tool = build_tools(load_tools(file), {})[1]
     assert tool.check({"packages": ["scikit.learn==1.0"]}) is None
     assert "not on the list" in str(tool.check({"packages": ["other==1.0"]}))
+    assert "not on the list" in str(tool.check({"node": ["express@5.1.0"]}))
+    assert tools(code + '[packages]\nmode = "automatic"\nnode_names = ["@types/node"]')
+    tool = build_tools(load_tools(file), {})[1]
+    assert tool.check({"node": ["@types/node@26.0.0"]}) is None
+    assert "not on the list" in str(tool.check({"packages": ["requests==1.0"]}))
     for wrong in ('mode = "automatic"', 'mode = "approval"\nnames = ["*"]'):
         with pytest.raises(ValidationError):
             tools(f"[packages]\n{wrong}")
@@ -373,6 +541,41 @@ def test_a_worker_uses_packages_that_another_one_chose(
     code = Code(CodeModule(mode=Mode.AUTOMATIC, socket=runner.SOCKET), downloads)
     chooser = Packages(PackagesModule(mode=Mode.AUTOMATIC, names=("top",)), downloads)
     run_crew(database_urls, scenario, script, tools=[code, chooser])
+
+
+def test_node_packages_are_in_place_for_the_command(
+    runner: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hello = node_archive(
+        "@s/hello", "1.0.0", {"cli.sh": "#!/bin/sh\necho hello $1", "lib/a.js": "x"}, bin="cli.sh"
+    )
+    nested = node_archive("in", "2.0.0", {"a.js": "nested"}, bin={"in": "missing.js"})
+    given_archives = [
+        ("node_modules/a/node_modules/in", nested),
+        ("node_modules/a", node_archive("a", "1.0.0", {})),
+        ("node_modules/@s/hello", hello),
+        ("py-1.0-py3-none-any.whl", wheel("py", "1.0")),
+    ]
+
+    async def archives(self: Downloads, stored: str) -> list[tuple[str, bytes]]:
+        return given_archives
+
+    monkeypatch.setattr(Downloads, "archives", archives)
+    code = Code(CodeModule(mode=Mode.AUTOMATIC, socket=runner.SOCKET), Downloads(Path("none")))
+    command = (
+        "hello you; cat node_modules/a/node_modules/in/a.js; "
+        "LC_ALL=C ls node_modules node_modules/@s/hello;"
+        "python3 -c 'import py; print(py.name)'"
+    )
+    given = {**program(command), "packages": {LIST: "x"}}
+    output = asyncio.run(code.run(given, uuid4()))
+    assert output.succeeded, output.text
+    listed = "node_modules:\n@s\na\n\nnode_modules/@s/hello:\ncli.sh\nlib\npackage.json\n"
+    assert output.text == f"Exit code 0\n\nstdout:\nhello you\nnested{listed}py 1.0\n"
+    assert output.files == {}  # They are not the agent's own files.
+    given_archives[0] = ("node_modules/bad", b"not an archive")
+    output = asyncio.run(code.run(given, uuid4()))
+    assert "could not be installed" in output.text
 
 
 def test_packages_that_cannot_be_installed_stop_the_command(

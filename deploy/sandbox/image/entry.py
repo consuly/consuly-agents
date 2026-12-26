@@ -1,6 +1,7 @@
 """Runs one command inside the VM: a request on stdin, a result on stdout, both JSON.
 
-Python packages may follow the request, which is one line.
+Packages may follow the request, which is one line: Python wheels, and Node packages, which are
+named after their folder in node_modules.
 
 It protects nothing, because the command runs beside it. The VM and the runner do that.
 """
@@ -12,8 +13,9 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO
 
 KEPT = 100_000
@@ -38,24 +40,70 @@ def install(archives: list[dict[str, str | int]], content: IO[bytes]) -> str | N
     """Without a network and without running their code. Returns what went wrong."""
     folder = PACKAGES / "archives"
     folder.mkdir()
-    for archive in archives:
-        with (folder / str(archive["name"])).open("wb") as file:
+    wheels, node = [], {}
+    for number, archive in enumerate(archives):
+        name = str(archive["name"])
+        if name.startswith("node_modules/"):
+            path = node[name] = folder / f"{number}.tgz"
+        else:
+            path = folder / name
+            wheels.append(path)
+        with path.open("wb") as file:
             left = int(archive["bytes"])
             while left and (part := content.read(min(left, 1_000_000))):
                 file.write(part)
                 left -= len(part)
+    if wheels and (problem := install_wheels(wheels)):
+        return problem
+    try:
+        for name, path in node.items():
+            unpack(name, path)
+        if node:  # Node looks for packages beside the code, then in the folders above it.
+            Path("node_modules").symlink_to(PACKAGES / "node_modules")
+    except (OSError, tarfile.TarError, ValueError, AttributeError) as error:
+        return f"{type(error).__name__}: {error}"
+    shutil.rmtree(folder)
+    return None
+
+
+def install_wheels(wheels: list[Path]) -> str | None:
     options = ["--no-index", "--no-deps", "--no-compile", "--disable-pip-version-check"]
     options.append(f"--target={PACKAGES / 'site'}")
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-m", "pip", "--isolated", "install", *options, *folder.iterdir()],
+        [sys.executable, "-I", "-m", "pip", "--isolated", "install", *options, *wheels],
         env={**os.environ, "TMPDIR": str(PACKAGES)},  # /tmp is too small.
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=False,
     )
-    shutil.rmtree(folder)
+    for wheel in wheels:
+        wheel.unlink()
     return done.stderr[-2000:] if done.returncode else None
+
+
+def unpack(name: str, archive: Path) -> None:
+    """Does what npm does for one package, except for install scripts."""
+    target = PACKAGES / name
+    target.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive, "r:gz") as package:
+        for item in package:
+            # Everything is in one folder, usually "package".
+            path = PurePosixPath(*PurePosixPath(item.name).parts[1:])
+            if item.isfile() and path.name:
+                item.name = str(path)
+                package.extract(item, target, filter="data")
+    archive.unlink()
+    commands = json.loads((target / "package.json").read_text("utf-8-sig")).get("bin") or {}
+    if isinstance(commands, str):
+        commands = {name: commands}
+    folder = PACKAGES / name[: name.rindex("node_modules/")] / "node_modules/.bin"
+    for command, path in commands.items():
+        program, link = target / path, folder / PurePosixPath(command).name
+        if program.is_file() and not link.exists():
+            program.chmod(0o755)
+            folder.mkdir(exist_ok=True)
+            link.symlink_to(program)
 
 
 def text_of(path: str, room: int) -> str | None:
@@ -111,7 +159,10 @@ def main() -> None:
             command = 'echo "The packages could not be installed: $PROBLEM" >&2; exit 1'
             environment["PROBLEM"] = problem
         site = PACKAGES / "site"
-        environment |= {"PYTHONPATH": str(site), "PATH": f"{site}/bin:{os.environ['PATH']}"}
+        environment |= {
+            "PYTHONPATH": str(site),
+            "PATH": f"{site}/bin:{PACKAGES}/node_modules/.bin:{os.environ['PATH']}",
+        }
     # Files, not pipes: a flood fills the VM's small /tmp instead of our memory, and a process
     # that stays behind cannot keep us waiting.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:

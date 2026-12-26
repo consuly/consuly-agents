@@ -17,7 +17,7 @@ services:
   # Downloads packages for agent code. It gets no secrets and no network, only these sockets.
   # See docs/adr/0013-packages.md.
   downloader:
-    image: consuly:local
+    image: consuly-downloader:local
     command: [uvicorn, --factory, "consuly.adapters.downloads.service:app", --uds, /run/consuly-packages/downloader.sock]
     network_mode: none
     volumes:
@@ -34,7 +34,7 @@ services:
     pids_limit: 200
     restart: unless-stopped
 
-  # Connects the downloader to PyPI and to nothing else. Apart from the database's network.
+  # Connects the downloader to PyPI and npm and to nothing else. Apart from the database's network.
   exit:
     image: consuly:local
     command: [python, -m, consuly.adapters.downloads.exit]
