@@ -9,8 +9,8 @@ Order matters more than dates. Each milestone needs its safety conditions from t
    pause, stop and a password. The [first scenario](../examples/customers/README.md) reconciles
    customer records from three systems, using synthetic data.
 3. **Visibility:** live objective view, cost per model, ledger export and verification.
-4. **Tools:** `ping`, `fetch`, `email` and approval by a person are done. Next: page snapshots, browsing and
-   code in isolated sandboxes, then MCP tools. Permissions come from a config file. Each action is proposed by a model, approved
+4. **Tools:** `ping`, `fetch`, `email`, approval by a person, and `code` in isolated VMs are done. Next: files that
+   agents pass on, package registries, page snapshots and browsing, then MCP tools. Permissions come from a config file. Each action is proposed by a model, approved
    by a rule or a person, executed by tested code, and reversible where possible.
 5. **Shared knowledge:** search over confirmed findings. PostgreSQL full-text first, then
    `pgvector` if measurements show that it helps.

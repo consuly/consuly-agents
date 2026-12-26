@@ -18,11 +18,12 @@ setup: ## Install locked dependencies and git hooks
 check: check-backend check-frontend ## Lint, type-check and enforce import boundaries
 
 check-backend:
-	$(UV) ruff format --check . ../examples
-	$(UV) ruff check . ../examples
+	$(UV) ruff format --check . ../examples ../deploy
+	$(UV) ruff check . ../examples ../deploy
 	$(UV) mypy
 	$(UV) mypy --strict tests
 	$(UV) mypy --strict ../examples/customers/run.py
+	$(UV) mypy --strict ../deploy/sandbox/runner.py ../deploy/sandbox/test_host.py ../deploy/sandbox/image/entry.py
 	$(UV) lint-imports
 
 check-frontend:
@@ -38,8 +39,8 @@ test-frontend:
 	$(PNPM) test
 
 format: ## Format everything
-	$(UV) ruff format . ../examples
-	$(UV) ruff check --fix . ../examples
+	$(UV) ruff format . ../examples ../deploy
+	$(UV) ruff check --fix . ../examples ../deploy
 	$(PNPM) format
 
 generate: ## Regenerate the API schema and the typed client

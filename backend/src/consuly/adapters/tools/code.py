@@ -1,0 +1,170 @@
+"""The `code` module: runs agent code in a VM of its own, without a network. See docs/adr/0011.
+
+This process never runs that code. It hands it to the runner in deploy/sandbox, over a socket.
+"""
+
+import asyncio
+from collections import Counter
+from collections.abc import Mapping
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Annotated
+from uuid import UUID
+
+import httpx
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+
+from consuly.adapters.tools.config import CodeModule, Mode
+from consuly.application.ports import ToolOutput
+from consuly.domain.redaction import Json
+
+MAX_FILES_BYTES = 500_000
+MAX_PARALLEL = 2
+"""The runner refuses more."""
+_MARGIN_SECONDS = 60
+"""For the VM to start, about eight seconds, and to be removed."""
+
+
+@dataclass(frozen=True, slots=True)
+class File:
+    path: Annotated[str, Field(max_length=200, description="Such as src/main.py")]
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Program:
+    """Arguments of the code tool."""
+
+    command: Annotated[
+        str, Field(min_length=1, max_length=5000, description="For bash, such as pytest -q")
+    ]
+    files: Annotated[
+        list[File], Field(max_length=50, description="Written to the working folder first")
+    ]
+
+
+class _Result(BaseModel):
+    exit_code: int | None
+    stdout: str
+    stderr: str
+
+
+_PROGRAM = TypeAdapter(Program)
+
+
+@dataclass(frozen=True)
+class Code:
+    limits: CodeModule
+    name: str = field(default="code", init=False)
+    arguments: type = field(default=Program, init=False)
+    # Nothing leaves the VM except its output, so a second try does no harm.
+    repeatable: bool = field(default=True, init=False)
+    _places: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(MAX_PARALLEL), init=False, repr=False
+    )
+
+    @property
+    def description(self) -> str:
+        wait = " A person decides about each use before it runs." if self.needs_approval else ""
+        return (
+            "Write files and run a bash command in a new, empty Linux VM. Gives the exit code and "
+            "the output. It has Python with pandas, pytest and ruff, Node with TypeScript, and "
+            "git. It has no network, so nothing can be installed. Nothing is kept: send every "
+            "file that a command needs, each time. A command has "
+            f"{self.limits.timeout_seconds} seconds.{wait}"
+        )
+
+    @property
+    def needs_approval(self) -> bool:
+        return self.limits.mode is Mode.APPROVAL
+
+    @property
+    def max_uses(self) -> int:
+        return self.limits.max_uses
+
+    @property
+    def max_seconds(self) -> int:
+        return self.limits.timeout_seconds + _MARGIN_SECONDS
+
+    @property
+    def policy(self) -> str:
+        return self.limits.policy
+
+    def check(self, arguments: Mapping[str, Json]) -> str | None:
+        program = _PROGRAM.validate_python(arguments)
+        paths = [PurePosixPath(file.path) for file in program.files]
+        for file, path in zip(program.files, paths, strict=True):
+            plain = str(path) == file.path and file.path.isprintable() and path.name
+            if not plain or path.is_absolute() or ".." in path.parts:
+                return "each path must be plain and inside the working folder, such as src/main.py"
+        if any(count > 1 for count in Counter(paths).values()):
+            return "two files have the same path"
+        if any(parent in paths for path in paths for parent in path.parents):
+            return "a path cannot be both a file and a folder"
+        try:
+            size = sum(len(file.text.encode()) for file in program.files)
+            program.command.encode()
+        except UnicodeEncodeError:
+            return "the files and the command must be valid text"
+        if size > MAX_FILES_BYTES:
+            return f"the files can have at most {MAX_FILES_BYTES} bytes together"
+        return None
+
+    def slot(self, arguments: Mapping[str, Json]) -> AbstractAsyncContextManager[None]:
+        return self._places
+
+    async def run(self, arguments: Mapping[str, Json], call_id: UUID) -> ToolOutput:
+        request = {**arguments, "seconds": self.limits.timeout_seconds}
+        transport = httpx.AsyncHTTPTransport(uds=str(self.limits.socket))
+        # However this ends, the connection closes, and then the runner removes the VM.
+        async with httpx.AsyncClient(
+            transport=transport, trust_env=False, timeout=self.max_seconds
+        ) as client:
+            try:
+                response = await client.post("http://sandbox/run", json=request)
+            except httpx.ConnectError:
+                return ToolOutput(False, "it did not run: the sandbox is not available")
+            except httpx.HTTPError as error:
+                return ToolOutput(False, f"the sandbox was lost: {type(error).__name__}")
+        if response.status_code != httpx.codes.OK:
+            return ToolOutput(False, f"no result: {_reason(response)}")
+        try:
+            result = _Result.model_validate_json(response.content)
+        except ValidationError:
+            return ToolOutput(False, "the sandbox gave no valid answer")
+        return self._shown(result)
+
+    def _shown(self, result: _Result) -> ToolOutput:
+        if result.exit_code is None:
+            head = f"Stopped after {self.limits.timeout_seconds} seconds, before it ended."
+        else:
+            head = f"Exit code {result.exit_code}"
+        # Each may use what the other leaves free.
+        limit = self.limits.max_output_bytes
+        errors = _cut(result.stderr, max(limit // 2, limit - len(result.stdout.encode())))
+        output = _cut(result.stdout, max(limit // 2, limit - len(result.stderr.encode())))
+        parts = [head]
+        if output:
+            parts.append(f"stdout:\n{output}")
+        if errors:
+            parts.append(f"stderr:\n{errors}")
+        return ToolOutput(result.exit_code == 0, "\n\n".join(parts))
+
+
+def _reason(response: httpx.Response) -> str:
+    """The runner's own words. Agent code cannot write them."""
+    try:
+        return str(response.json()["error"])[:200]
+    except (ValueError, KeyError, TypeError):
+        return f"the sandbox answered {response.status_code}"
+
+
+def _cut(text: str, limit: int) -> str:
+    """Leaves out the middle: a test run says what failed at its end."""
+    data = text.encode("utf-8", "replace")
+    if len(data) <= limit:
+        return data.decode()
+    half = limit // 2
+    start, end = data[:half].decode("utf-8", "ignore"), data[-half:].decode("utf-8", "ignore")
+    return f"{start}\n[{len(data) - 2 * half} bytes left out]\n{end}"

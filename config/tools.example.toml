@@ -32,3 +32,8 @@ smtp_host = "smtp.example.com"
 smtp_port = 587              # 465 also works. The server must support TLS.
 username = "agents"
 password_env = "SMTP_PASSWORD"  # the NAME of a variable in .env.providers, never the password
+
+[code]   # Run agent code in a VM of its own, without a network. Needs deploy/sandbox/README.md.
+mode = "off"
+timeout_seconds = 60         # for each use, at most 300
+max_output_bytes = 20_000    # the middle of a longer output is left out

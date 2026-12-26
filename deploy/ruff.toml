@@ -1,0 +1,2 @@
+# The same rules as the backend, wherever ruff is started from.
+extend = "../backend/pyproject.toml"

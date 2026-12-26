@@ -9,8 +9,9 @@ can reach through tools.
 
 | Threat | Defence now | Still missing |
 |---|---|---|
-| Prompt injection spreads between agents through findings | Another agent must review each finding. Prompts mark what other agents wrote as data, which lowers the risk but does not remove it. Text never grants a permission | Tool isolation |
-| An agent misuses a tool | Tools are off by default. The admin's file, the agent's registration and the gate must all allow each use, and only the stored request runs ([0009](adr/0009-tools.md)). The admin can require a person's approval for each use ([0010](adr/0010-approval-and-email.md)) | Sandboxing |
+| Prompt injection spreads between agents through findings | Another agent must review each finding. Prompts mark what other agents wrote as data, which lowers the risk but does not remove it. Text never grants a permission | |
+| An agent misuses a tool | Tools are off by default. The admin's file, the agent's registration and the gate must all allow each use, and only the stored request runs ([0009](adr/0009-tools.md)). The admin can require a person's approval for each use ([0010](adr/0010-approval-and-email.md)) | |
+| Agent code attacks our computer or network | It runs in a VM with its own kernel, without a network, shared folders or secrets, and with limits. The app only reaches a runner whose settings a caller cannot change ([0011](adr/0011-sandbox.md)) | A separate host: a flaw in KVM, QEMU or Kata would reach the computer of the app |
 | A tool reaches our own network | Every address, also after a redirect, must be public, and the connection uses the address that was checked | |
 | A page tricks an agent into sending an email | A list of recipients, approval, and a limit for each objective | With `automatic`, listed people can get unwanted text |
 | Data leaves through a tool, for example inside a URL | A list of allowed domains. Known secrets are removed from requests | With `"*"`, nothing prevents it. Do not combine it with confidential data |
@@ -26,7 +27,7 @@ can reach through tools.
 
 - **Before the first endpoint that serves data:** an accepted authentication ADR. Done: [0006](adr/0006-access.md).
 - **Before the first tool:** an accepted ADR on permissions, approval and isolation. Done:
-  [0009](adr/0009-tools.md). Tools that run code still need one on isolation.
+  [0009](adr/0009-tools.md), and [0011](adr/0011-sandbox.md) for tools that run code.
 - **Before agents run unattended:** enforced budgets and a way to stop everything. Done:
   [0007](adr/0007-orchestration-and-control.md).
 

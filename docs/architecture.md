@@ -16,6 +16,7 @@ flowchart LR
   DB --> PG[(PostgreSQL)]
   LLM --> P[LLM providers]
   T --> W[Public sites, mail server]
+  T -->|socket| S[Sandbox runner] --> VM[A Kata VM for each use]
 ```
 
 | Layer | Holds | May import |
@@ -79,12 +80,17 @@ The admin sets each tool to `off`, `approval` or `automatic` in `config/tools.to
 | `ping` | Checks whether a web address answers | `domains`, `max_uses` |
 | `fetch` | Reads a page as text | `domains`, `max_uses`, `max_bytes` |
 | `email` | Sends plain text | `recipients`, `max_uses`, the sender and its mail server |
+| `code` | Runs files and a command in a new VM without a network | `timeout_seconds`, `max_output_bytes`, `max_uses` |
 
 A worker's model either answers or asks for one tool. `Run._work_with_tools` stores the request, a rule
 or a person decides, the gate starts it, and the model is asked again with the result. All of it is
 stored, so a restart goes on from there. Waiting for a person takes at most a day, holds no place at a
 model and uses no budget. The planner sees which tools workers have. The reviewer sees which tools a
 worker really used, from our records and not from its report.
+
+`code` needs the [sandbox](../deploy/sandbox/README.md) on the same computer. The app sends the files and the
+command to a small root service, the runner, which starts one VM for each use and removes it afterwards
+([ADR 0011](adr/0011-sandbox.md)). Two run at a time, and nothing is kept between uses.
 
 All tools of a crew should be given to all its workers: any of them may get a task that needs one.
 
@@ -160,7 +166,8 @@ Agents that belong to no objective, and controls of an agent, a tool or everythi
    never grant a permission.
 5. **Tools are denied by default**, and every action follows *propose, approve, execute, reverse*.
    The model proposes an action. A rule or a person approves it. Tested code executes it, not the
-   model. The ledger records how to undo it, or that it cannot be undone. (*The last part is planned*)
+   model. Code that an agent wrote runs only in a sandbox. The ledger records how to undo it, or that
+   it cannot be undone. (*The last part is planned*)
 6. **Code enforces budgets**, not prompts.
 7. **Secrets are named, not stored.** Config holds the name of an environment variable.
 
