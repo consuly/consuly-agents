@@ -13,6 +13,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 class Mode(StrEnum):
     OFF = "off"
+    APPROVAL = "approval"
+    """A person decides about each use."""
     AUTOMATIC = "automatic"
 
 
@@ -30,6 +32,40 @@ def _domain(value: str) -> str:
 
 
 Domain = Annotated[str, AfterValidator(_domain)]
+
+
+_PERSON = re.compile(r"[a-z0-9.!#$%&'+/=?^_`{|}~-]+")
+
+
+def _recipient(value: str) -> str:
+    value = value.lower()
+    person, at, domain = value.rpartition("@")
+    if value == "*":
+        return value
+    if not at or domain == "*" or not (person == "*" or _PERSON.fullmatch(person)):
+        raise ValueError("a recipient looks like ana@example.com or *@example.com")
+    _domain(domain)
+    return value
+
+
+Recipient = Annotated[str, AfterValidator(_recipient)]
+
+
+def is_address(value: str) -> bool:
+    """One plain address, without a name, a comment or a wildcard."""
+    person, _, domain = value.lower().rpartition("@")
+    plain = domain != "*" and not domain.startswith("*.") and _NAME.fullmatch(domain)
+    return bool(len(value) <= 254 and _PERSON.fullmatch(person) and plain)
+
+
+def may_receive(address: str, recipients: Iterable[str]) -> bool:
+    address = address.lower()
+    domain = address.rpartition("@")[2]
+    return any(
+        allowed in ("*", address)
+        or (allowed.startswith("*@") and matches(domain, [allowed.removeprefix("*@")]))
+        for allowed in recipients
+    )
 
 
 def matches(host: str, domains: Iterable[str]) -> bool:
@@ -68,11 +104,40 @@ class FetchModule(WebModule):
     max_bytes: int = Field(default=1_000_000, ge=1, le=10_000_000)
 
 
+class EmailModule(Module):
+    max_uses: int = Field(default=20, ge=1)
+    recipients: tuple[Recipient, ...] = ()
+    sender: str = Field(default="", alias="from")
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    """465 uses TLS from the start. Every other port must offer STARTTLS."""
+    username: str | None = None
+    password_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]*$")
+
+    @model_validator(mode="after")
+    def _check(self) -> "EmailModule":
+        if (self.username is None) != (self.password_env is None):
+            raise ValueError("username and password_env belong together")
+        if self.mode is Mode.OFF:
+            return self
+        if not self.recipients or not self.smtp_host or not is_address(self.sender):
+            raise ValueError("email needs recipients, smtp_host and an address in from")
+        if self.mode is Mode.AUTOMATIC and "*" in self.recipients:
+            raise ValueError('recipients = ["*"] is only possible with mode = "approval"')
+        return self
+
+
 class ToolsFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     ping: WebModule = WebModule()
     fetch: FetchModule = FetchModule()
+    email: EmailModule = EmailModule()
+
+    @property
+    def secrets(self) -> list[str]:
+        """Names of the variables that hold a secret."""
+        return [self.email.password_env] if self.email.password_env else []
 
 
 def load_tools(path: Path) -> ToolsFile:

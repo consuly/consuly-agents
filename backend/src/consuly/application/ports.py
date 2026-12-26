@@ -75,6 +75,11 @@ class Tool(Protocol):
         ...
 
     @property
+    def needs_approval(self) -> bool:
+        """Whether a person must decide about each use."""
+        ...
+
+    @property
     def max_uses(self) -> int:
         """For one objective."""
         ...
@@ -210,6 +215,16 @@ class ToolUse:
 
 
 @dataclass(frozen=True, slots=True)
+class WaitingCall:
+    """A tool call that a person has to decide about."""
+
+    call: ToolCall
+    asked_at: datetime
+    objective_id: UUID
+    agent_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
 class ToolSummary:
     """A tool use without its content, which can be large."""
 
@@ -269,6 +284,10 @@ class Records(Protocol):
 
     async def tool_uses(self, attempt_id: UUID) -> Sequence[ToolUse]:
         """Oldest first."""
+        ...
+
+    async def waiting_calls(self) -> Sequence[WaitingCall]:
+        """Oldest first, without those whose attempt or run has ended."""
         ...
 
     async def tool_count(self, objective_id: UUID, tool: str) -> int:

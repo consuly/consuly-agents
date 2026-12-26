@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
     Uuid,
     case,
+    exists,
     func,
     insert,
     select,
@@ -24,8 +25,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from consuly.adapters.db.ledger import metadata
-from consuly.application.ports import History, Record, ToolSummary, ToolUse
+from consuly.adapters.db.ledger import events, metadata
+from consuly.application.ports import History, Record, ToolSummary, ToolUse, WaitingCall
 from consuly.domain.models import (
     Agent,
     Attempt,
@@ -230,6 +231,27 @@ class PostgresRecords:
                 _tool_result(results[row.id]) if row.id in results else None,
             )
             for row in calls
+        ]
+
+    async def waiting_calls(self) -> Sequence[WaitingCall]:
+        decided = exists().where(tool_decisions.c.tool_call_id == tool_calls.c.id)
+        attempt_ended = exists().where(
+            reports.c.attempt_id == tool_calls.c.attempt_id,
+            reports.c.kind != ReportKind.PROGRESS.value,
+        )
+        run_ended = exists().where(
+            events.c.objective_id == tasks.c.objective_id, events.c.type == "run.ended"
+        )
+        rows = await self._connection.execute(
+            select(tool_calls, tasks.c.objective_id, attempts.c.agent_id)
+            .join(attempts, tool_calls.c.attempt_id == attempts.c.id)
+            .join(tasks, attempts.c.task_id == tasks.c.id)
+            .where(~decided, ~attempt_ended, ~run_ended)
+            .order_by(tool_calls.c.created_at, tool_calls.c.id)
+        )
+        return [
+            WaitingCall(_tool_call(row), row.created_at, row.objective_id, row.agent_id)
+            for row in rows
         ]
 
     async def tool_count(self, objective_id: UUID, tool: str) -> int:

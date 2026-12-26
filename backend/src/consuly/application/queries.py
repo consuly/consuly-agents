@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from consuly.application.ports import Database, History, Record, ToolUse
+from consuly.application.ports import Database, History, Record, ToolUse, WaitingCall
 from consuly.domain.control import EVERYTHING, Control, ControlState, Scope, Spent, Target
 from consuly.domain.events import SYSTEM_CHAIN, Event, verify_chain
 from consuly.domain.models import Agent, DomainError, Objective, Unknown
@@ -89,6 +89,10 @@ class Queries:
             if await tx.records.attempt(attempt_id) is None:
                 raise Unknown("unknown attempt")
             return await tx.records.tool_uses(attempt_id)
+
+    async def waiting_calls(self) -> Sequence[WaitingCall]:
+        async with self._database.transaction() as tx:
+            return await tx.records.waiting_calls()
 
     async def events(self, chain: UUID, *, after: int, limit: int) -> Sequence[Event]:
         async with self._database.transaction() as tx:

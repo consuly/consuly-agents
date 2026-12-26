@@ -15,7 +15,7 @@ flowchart LR
   WF --> PG
   DB --> PG[(PostgreSQL)]
   LLM --> P[LLM providers]
-  T --> W[Public sites]
+  T --> W[Public sites, mail server]
 ```
 
 | Layer | Holds | May import |
@@ -71,16 +71,19 @@ version has these limits:
 
 ## Tools
 
-The admin switches tools on in `config/tools.toml` and sets their limits ([ADR 0009](adr/0009-tools.md)).
+The admin sets each tool to `off`, `approval` or `automatic` in `config/tools.toml`, with its limits
+([ADR 0009](adr/0009-tools.md), [ADR 0010](adr/0010-approval-and-email.md)).
 
 | Tool | Does | Limits in the file |
 |---|---|---|
 | `ping` | Checks whether a web address answers | `domains`, `max_uses` |
 | `fetch` | Reads a page as text | `domains`, `max_uses`, `max_bytes` |
+| `email` | Sends plain text | `recipients`, `max_uses`, the sender and its mail server |
 
 A worker's model either answers or asks for one tool. `Run._work_with_tools` stores the request, a rule
-decides, the gate starts it, and the model is asked again with the result. All of it is stored, so a
-restart goes on from there. The planner sees which tools workers have. The reviewer sees which tools a
+or a person decides, the gate starts it, and the model is asked again with the result. All of it is
+stored, so a restart goes on from there. Waiting for a person takes at most a day, holds no place at a
+model and uses no budget. The planner sees which tools workers have. The reviewer sees which tools a
 worker really used, from our records and not from its report.
 
 All tools of a crew should be given to all its workers: any of them may get a task that needs one.
@@ -135,6 +138,7 @@ Every route under `/api` needs the password. The full list is in `frontend/opena
 | Start | `POST /api/objectives/{id}/run` |
 | Follow | `GET /api/objectives/{id}`, and `GET /api/objectives/{id}/events?after=SEQ` for what is new |
 | See tool uses | `GET /api/attempts/{id}/tools`, with the requests, decisions and results |
+| Approve or refuse | `GET /api/approvals`, then `POST /api/approvals/{id}` |
 | Pause, resume, stop | `POST /api/controls`. `GET /api/controls` lists what is held |
 | Check afterwards | `GET /api/objectives/{id}/verification` |
 

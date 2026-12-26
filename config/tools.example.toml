@@ -1,7 +1,8 @@
 # Copy to config/tools.toml, then switch on the tools that agents may use. Without that file,
 # or with mode = "off", a tool does not exist. Run `make up` again after a change.
 #
-# mode      "off" (default) or "automatic".
+# mode      "off" (default), "approval" (a person decides about each use, see GET /api/approvals)
+#           or "automatic" (everything within these limits runs at once).
 # max_uses  for one objective, by all its agents together. Default 200.
 #
 # A tool also has to be given to an agent when it is registered:
@@ -20,3 +21,14 @@ domains = ["*"]
 mode = "off"
 domains = ["example.com", "*.example.com"]
 max_bytes = 1_000_000
+
+[email]  # Send plain text to people on the list. Sent emails cannot be taken back.
+mode = "off"
+# "*@example.com" is everyone at that domain. "*" is anyone, and only possible with "approval".
+recipients = ["ops@example.com", "*@example.com"]
+max_uses = 20
+from = "agents@example.com"
+smtp_host = "smtp.example.com"
+smtp_port = 587              # 465 also works. The server must support TLS.
+username = "agents"
+password_env = "SMTP_PASSWORD"  # the NAME of a variable in .env.providers, never the password

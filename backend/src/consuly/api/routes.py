@@ -14,12 +14,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from consuly.adapters.workflows.runner import Runner
 from consuly.application.collaboration import Collaboration
 from consuly.application.controls import Controls
-from consuly.application.ports import Tool, ToolUse
+from consuly.application.ports import Tool, ToolUse, WaitingCall
 from consuly.application.queries import ObjectiveDetails, ObjectiveSummary, Queries, Verification
 from consuly.application.run import MAX_WORKERS, Crew
 from consuly.domain.control import Control, Scope, Target
 from consuly.domain.events import SYSTEM_CHAIN, Actor, ActorKind, Event
-from consuly.domain.models import Agent, Budget, Objective, Role
+from consuly.domain.models import Agent, Budget, Objective, Role, ToolDecision
 
 router = APIRouter(prefix="/api")
 
@@ -57,6 +57,7 @@ class NewAgent(Body):
 class EnabledTool(BaseModel):
     name: str
     description: str
+    needs_approval: bool
     max_uses: int
 
 
@@ -92,6 +93,12 @@ class ControlChange(Body):
     """An identifier or a tool name. Leave it out for everything."""
     reason: Annotated[str, Field(min_length=1, max_length=500)]
     """Kept forever in the ledger. Do not put personal data in it."""
+
+
+class Answer(Body):
+    approve: bool
+    reason: Annotated[str, Field(max_length=500)] = ""
+    """The agent sees it, so it can say what to change."""
 
 
 class LedgerEvent(BaseModel):
@@ -130,7 +137,12 @@ async def list_models(request: Request) -> Sequence[str]:
 async def list_tools(request: Request) -> list[EnabledTool]:
     """What the tools file allows. Change that file to change this list."""
     return [
-        EnabledTool(name=tool.name, description=tool.description, max_uses=tool.max_uses)
+        EnabledTool(
+            name=tool.name,
+            description=tool.description,
+            needs_approval=tool.needs_approval,
+            max_uses=tool.max_uses,
+        )
         for tool in _services(request).tools
     ]
 
@@ -202,6 +214,21 @@ async def list_objective_events(
 async def verify_objective(request: Request, id: UUID, expected_head: Head = None) -> Verification:
     """Whether the events and the records are as they were written."""
     return await _services(request).queries.verify(id, expected_head)
+
+
+@router.get("/approvals", operation_id="listApprovals")
+async def list_approvals(request: Request) -> Sequence[WaitingCall]:
+    """Tool uses that wait for a person, with exactly what would run. Agents wrote them."""
+    return await _services(request).queries.waiting_calls()
+
+
+@router.post("/approvals/{call_id}", operation_id="decideApproval", status_code=204)
+async def decide_approval(request: Request, call_id: UUID, body: Answer) -> None:
+    """The first answer is final. Without one, a use is refused after a day."""
+    person = _person(request)
+    reason = body.reason or ("approved" if body.approve else "refused by a person")
+    decision = ToolDecision(uuid4(), call_id, body.approve, person.id, reason)
+    await _services(request).collaboration.decide_tool_call(person, decision)
 
 
 @router.get("/system/events", operation_id="listSystemEvents")

@@ -47,6 +47,26 @@
         "title": "Agent",
         "type": "object"
       },
+      "Answer": {
+        "additionalProperties": false,
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "title": "Answer",
+        "type": "object"
+      },
       "Attempt": {
         "description": "One agent's try at a task. Several may exist, using different approaches.",
         "properties": {
@@ -190,11 +210,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "needs_approval": {
+            "title": "Needs Approval",
+            "type": "boolean"
           }
         },
         "required": [
           "name",
           "description",
+          "needs_approval",
           "max_uses"
         ],
         "title": "EnabledTool",
@@ -1115,6 +1140,37 @@
         ],
         "title": "Verification",
         "type": "object"
+      },
+      "WaitingCall": {
+        "description": "A tool call that a person has to decide about.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "asked_at": {
+            "format": "date-time",
+            "title": "Asked At",
+            "type": "string"
+          },
+          "call": {
+            "$ref": "#/components/schemas/ToolCall"
+          },
+          "objective_id": {
+            "format": "uuid",
+            "title": "Objective Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call",
+          "asked_at",
+          "objective_id",
+          "agent_id"
+        ],
+        "title": "WaitingCall",
+        "type": "object"
       }
     }
   },
@@ -1180,6 +1236,73 @@
           }
         },
         "summary": "Register Agent"
+      }
+    },
+    "/api/approvals": {
+      "get": {
+        "description": "Tool uses that wait for a person, with exactly what would run. Agents wrote them.",
+        "operationId": "listApprovals",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WaitingCall"
+                  },
+                  "title": "Response Listapprovals",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Approvals"
+      }
+    },
+    "/api/approvals/{call_id}": {
+      "post": {
+        "description": "The first answer is final. Without one, a use is refused after a day.",
+        "operationId": "decideApproval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Answer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Approval"
       }
     },
     "/api/attempts/{id}/tools": {

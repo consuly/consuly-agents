@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -239,6 +240,108 @@ def test_a_worker_without_the_tool_is_not_offered_it(database_urls: tuple[str, s
         assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
 
     run_crew(database_urls, scenario, script)
+
+
+async def pending(team: CrewTeam, objective: UUID | None = None) -> UUID:
+    """The call that waits for a person, as soon as there is one."""
+    while True:
+        for waiting in await Queries(team.database).waiting_calls():
+            if waiting.objective_id == (objective or team.objective.id):
+                return waiting.call.id
+        await asyncio.sleep(0.02)
+
+
+def test_a_request_still_waits_after_a_restart(database_urls: tuple[str, str]) -> None:
+    tool = FakeTool(needs_approval=True, repeatable=False)
+    interrupted: list[tuple[UUID, UUID]] = []
+
+    async def shut_down(team: CrewTeam) -> None:
+        await team.start()
+        interrupted.append((team.objective.id, await pending(team)))
+
+    async def reopen(team: CrewTeam) -> None:
+        [(objective, call)] = interrupted
+        assert await pending(team, objective) == call
+        await asyncio.sleep(0.2)
+        assert tool.ran == []
+        await team.work.decide_tool_call(PERSON, ToolDecision(uuid4(), call, True, "ana", ""))
+        assert await team.runner.wait(objective) is Outcome.CRITERIA_MET
+        assert tool.ran == ["one"]
+
+    run_crew(database_urls, shut_down, uses("one"), tools=[tool])
+    run_crew(database_urls, reopen, uses("one"), tools=[tool])
+
+
+def test_waiting_uses_no_place_and_no_budget_and_a_stop_ends_it(
+    database_urls: tuple[str, str],
+) -> None:
+    tool = FakeTool(needs_approval=True)
+
+    async def scenario(team: CrewTeam) -> None:
+        team.models.max_parallel = 1
+        await team.start()
+        call = await pending(team)
+        assert not any(slot.locked() for slot in team.models.slots.values())
+        async with team.database.transaction() as tx:
+            spent = await tx.budget.spent(team.objective.id)
+        assert spent.running_seconds == 0
+        controls = Controls(team.database, Redactor([]))
+        target = Target(Scope.OBJECTIVE, str(team.objective.id))
+        await controls.pause(PERSON, target, "look")
+        await asyncio.sleep(0.2)
+        await controls.stop(PERSON, target, "enough")
+        assert await team.runner.wait(team.objective.id) is Outcome.STOPPED
+        assert tool.ran == []
+        # Too late: nothing is waiting any more.
+        assert call not in [w.call.id for w in await Queries(team.database).waiting_calls()]
+        with pytest.raises(DomainError, match="already ended"):
+            await team.work.decide_tool_call(PERSON, ToolDecision(uuid4(), call, True, "ana", ""))
+
+    run_crew(database_urls, scenario, uses("one"), tools=[tool])
+
+
+def test_no_answer_in_time_is_a_refusal(
+    database_urls: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("consuly.application.run.MAX_APPROVAL_TIME", timedelta(seconds=0.2))
+    tool = FakeTool(needs_approval=True)
+
+    async def scenario(team: CrewTeam) -> None:
+        await team.start()
+        assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
+        assert tool.ran == []
+        [use] = await shown(team)
+        assert (use["outcome"], use["text"]) == ("refused", "nobody approved it in time")
+
+    run_crew(database_urls, scenario, uses("one"), tools=[tool])
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_limits_that_changed_while_waiting_apply(
+    database_urls: tuple[str, str], approved: bool
+) -> None:
+    interrupted: list[tuple[UUID, UUID]] = []
+
+    async def shut_down(team: CrewTeam) -> None:
+        await team.start()
+        interrupted.append((team.objective.id, await pending(team)))
+
+    async def approve(team: Team) -> None:
+        decision = ToolDecision(uuid4(), interrupted[0][1], True, "ana", "")
+        await team.work.decide_tool_call(PERSON, decision)
+
+    async def reopen(team: CrewTeam) -> None:
+        assert await team.runner.wait(interrupted[0][0]) is Outcome.CRITERIA_MET
+        assert stricter.ran == []
+        async with team.database.transaction() as tx:
+            [use] = (await tx.records.history(interrupted[0][0])).tool_uses
+        assert use.status == "refused"
+
+    stricter = FakeTool(needs_approval=True, forbidden="one")
+    run_crew(database_urls, shut_down, uses("one"), tools=[FakeTool(needs_approval=True)])
+    if approved:
+        run(database_urls, approve)
+    run_crew(database_urls, reopen, uses("one"), tools=[stricter])
 
 
 def test_who_may_ask_approve_and_answer(database_urls: tuple[str, str]) -> None:

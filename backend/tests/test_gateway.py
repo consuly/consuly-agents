@@ -23,6 +23,7 @@ from consuly.adapters.llm.gateway import (
     PydanticAIGateway,
     build_model,
 )
+from consuly.adapters.tools.config import load_tools
 from consuly.application.ports import ModelBusy, ModelRefused, Reply, ToolRequest
 from tools import FakeTool
 
@@ -249,6 +250,7 @@ def test_the_keys_example_names_every_key_and_holds_none() -> None:
     names = {line for line in lines if line and not line.startswith("#")}
     files = (EXAMPLE, EXAMPLE.with_name("models.openrouter.example.toml"))
     used = {s.api_key_env for f in files for s in load_models(f).values() if s.api_key_env}
+    used |= set(load_tools(EXAMPLE.with_name("tools.example.toml")).secrets)
     assert names == {f"{name}=" for name in used}
 
 
