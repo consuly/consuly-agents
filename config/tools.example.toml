@@ -1,0 +1,22 @@
+# Copy to config/tools.toml, then switch on the tools that agents may use. Without that file,
+# or with mode = "off", a tool does not exist. Run `make up` again after a change.
+#
+# mode      "off" (default) or "automatic".
+# max_uses  for one objective, by all its agents together. Default 200.
+#
+# A tool also has to be given to an agent when it is registered:
+#   {"name": "Researcher", "role": "worker", "model": "claude", "tools": ["ping", "fetch"]}
+#
+# domains   "example.com" is only itself, "*.example.com" is every name below it, and "*" is
+#           every public site. Private and local addresses are always refused.
+#
+# A URL can carry data out. If objectives contain confidential data, list only sites you trust.
+
+[ping]   # Does a web address answer? Gives its status and time.
+mode = "off"
+domains = ["*"]
+
+[fetch]  # Read a page or another text. It cannot sign in or send forms.
+mode = "off"
+domains = ["example.com", "*.example.com"]
+max_bytes = 1_000_000

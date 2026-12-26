@@ -5,6 +5,8 @@ caller's. Callers pass identifiers; roles are read from storage, so an
 agent cannot claim another one.
 """
 
+import json
+from collections.abc import Mapping
 from uuid import UUID
 
 from consuly.application.ports import Database, Record, Records, Transaction, joined
@@ -20,6 +22,9 @@ from consuly.domain.models import (
     Review,
     Role,
     Task,
+    ToolCall,
+    ToolDecision,
+    ToolResult,
     Unknown,
 )
 from consuly.domain.records import fingerprint, redacted
@@ -151,6 +156,89 @@ class Collaboration:
             )
         return reviewed
 
+    async def propose_tool_call(
+        self,
+        agent_id: UUID,
+        id: UUID,
+        attempt_id: UUID,
+        tool: str,
+        arguments: Mapping[str, Json],
+        tx: Transaction | None = None,
+    ) -> ToolCall:
+        """Store what an agent wants to do. Nothing runs before it is approved."""
+        # Cleaned before it becomes JSON, which would hide a secret behind escapes.
+        clean = json.dumps(self._redactor.json(arguments), ensure_ascii=False)
+        call = ToolCall(id, attempt_id, tool, clean)
+        async with joined(self._database, tx) as tx:
+            agent, task = await _open_attempt(tx, attempt_id)
+            if agent.id != agent_id:
+                raise DomainError("an agent can only use tools for its own attempt")
+            if not agent.may_use(tool):
+                raise DomainError(f"this agent may not use {tool}")
+            await tx.records.add(call)
+            await _log(
+                tx,
+                task.objective_id,
+                _actor(agent),
+                "tool.proposed",
+                call,
+                tool=tool,
+                attempt_id=str(attempt_id),
+            )
+        return call
+
+    async def decide_tool_call(
+        self,
+        actor: Actor,
+        decision: ToolDecision,
+        *,
+        policy: str | None = None,
+        tx: Transaction | None = None,
+    ) -> ToolDecision:
+        """A person or a rule decides, never an agent. The first decision is final."""
+        if actor.kind is ActorKind.AGENT:
+            raise DomainError("an agent cannot approve a tool")
+        decision = redacted(decision, self._redactor)
+        async with joined(self._database, tx) as tx:
+            call = await _call(tx.records, decision.call_id)
+            _, task = await _open_attempt(tx, call.attempt_id)
+            # Then again, because it may end or be decided while we wait for the lock.
+            await tx.ledger.lock(task.objective_id)
+            await _open_attempt(tx, call.attempt_id)
+            if await tx.records.tool_decision(call.id):
+                raise DomainError("this was already decided")
+            await tx.records.add(decision)
+            verb = "approved" if decision.approved else "refused"
+            facts: dict[str, Json] = {"call_id": str(call.id), "tool": call.tool}
+            if policy is not None:
+                facts["policy"] = policy
+            await _log(tx, task.objective_id, actor, f"tool.{verb}", decision, **facts)
+        return decision
+
+    async def add_tool_result(
+        self, agent_id: UUID, result: ToolResult, tx: Transaction | None = None
+    ) -> None:
+        result = redacted(result, self._redactor)
+        async with joined(self._database, tx) as tx:
+            call = await _call(tx.records, result.call_id)
+            agent, task = await _open_attempt(tx, call.attempt_id)
+            if agent.id != agent_id:
+                raise DomainError("an agent can only use tools for its own attempt")
+            decision = await tx.records.tool_decision(call.id)
+            if decision is None or not decision.approved:
+                raise DomainError("this call was not approved")
+            await tx.records.add(result)
+            await _log(
+                tx,
+                task.objective_id,
+                _actor(agent),
+                "tool.ended",
+                result,
+                call_id=str(call.id),
+                tool=call.tool,
+                outcome=result.outcome.value,
+            )
+
     async def add_review(self, review: Review, tx: Transaction | None = None) -> None:
         review = redacted(review, self._redactor)
         async with joined(self._database, tx) as tx:
@@ -195,6 +283,22 @@ async def _agent(records: Records, id: UUID) -> Agent:
     if agent is None:
         raise Unknown("unknown agent")
     return agent
+
+
+async def _open_attempt(tx: Transaction, id: UUID) -> tuple[Agent, Task]:
+    attempt = await tx.records.attempt(id)
+    if attempt is None:
+        raise Unknown("unknown attempt")
+    if any(r.kind.is_final for r in await tx.records.reports(id)):
+        raise DomainError("this attempt already ended")
+    return await _agent(tx.records, attempt.agent_id), await _task(tx.records, attempt.task_id)
+
+
+async def _call(records: Records, id: UUID) -> ToolCall:
+    call = await records.tool_call(id)
+    if call is None:
+        raise Unknown("unknown tool call")
+    return call
 
 
 async def _task(records: Records, id: UUID) -> Task:

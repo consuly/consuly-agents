@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from consuly.adapters.db.database import PostgresDatabase
 from consuly.adapters.workflows.runner import Runner
 from consuly.application.collaboration import Collaboration
-from consuly.application.ports import CallLimit, Reply
+from consuly.application.ports import CallLimit, Reply, Tool, ToolRequest
 from consuly.application.run import (
     Crew,
     Plan,
@@ -51,16 +51,34 @@ class ScriptedModels:
     def slot(self, model: str) -> AbstractAsyncContextManager[None]:
         return self.slots.setdefault(model, asyncio.Semaphore(self.max_parallel))
 
-    def limit[T](self, model: str, *, instructions: str, prompt: str, answer: type[T]) -> CallLimit:
+    def limit[T](
+        self,
+        model: str,
+        *,
+        instructions: str,
+        prompt: str,
+        answer: type[T],
+        tools: Sequence[Tool] = (),
+    ) -> CallLimit:
         return CallLimit(100, Decimal("0.01"), 120)
 
     async def ask[T](
-        self, model: str, *, instructions: str, prompt: str, answer: type[T]
+        self,
+        model: str,
+        *,
+        instructions: str,
+        prompt: str,
+        answer: type[T],
+        tools: Sequence[Tool] = (),
     ) -> Reply[T]:
         self.calls.append((model, answer.__name__))
         value = await self.script(model, answer, json.loads(prompt))
+        usage = ModelUsage("test", model, 10, 5, Decimal("0.001"))
+        if isinstance(value, ToolRequest):
+            assert value.tool in {tool.name for tool in tools}
+            return Reply(None, usage, request=value)
         assert value is None or isinstance(value, answer)
-        return Reply(value, ModelUsage("test", model, 10, 5, Decimal("0.001")))
+        return Reply(value, usage)
 
 
 @dataclass
@@ -79,14 +97,16 @@ async def crew_team(
     models: ScriptedModels,
     budget: Budget | None = None,
     workers: Sequence[str] = ("model-1", "model-2"),
+    tools: Sequence[Tool] = (),
 ) -> AsyncIterator[CrewTeam]:
     engine = create_async_engine(url)
     redactor = Redactor([SECRET])
     database = PostgresDatabase(engine, redactor)
     work = Collaboration(database, redactor)
-    runner = Runner(Run(database, work, models, retry_seconds=0.02), url)
+    runner = Runner(Run(database, work, models, tools, retry_seconds=0.02), url)
     planner = Agent(uuid4(), "planner", Role.PLANNER, "plan-model")
-    crew = [Agent(uuid4(), n, Role.WORKER, n) for n in workers]
+    names = frozenset(tool.name for tool in tools)
+    crew = [Agent(uuid4(), n, Role.WORKER, n, names) for n in workers]
     reviewer = Agent(uuid4(), "reviewer", Role.REVIEWER, "review-model")
     goal = objective()
     team = CrewTeam(
@@ -119,11 +139,12 @@ def run_crew(
     budget: Budget | None = None,
     workers: Sequence[str] = ("model-1", "model-2"),
     seconds: float = 30,
+    tools: Sequence[Tool] = (),
 ) -> None:
     async def main() -> None:
         async with (
             asyncio.timeout(seconds),
-            crew_team(urls[1], ScriptedModels(script), budget, workers) as team,
+            crew_team(urls[1], ScriptedModels(script), budget, workers, tools) as team,
         ):
             await test(team)
 

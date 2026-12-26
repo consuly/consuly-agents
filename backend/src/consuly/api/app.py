@@ -5,7 +5,7 @@ Everything except the two health endpoints needs the password (ADR 0006).
 
 import asyncio
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -21,12 +21,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from consuly.adapters.db.database import PostgresDatabase
 from consuly.adapters.llm.config import load_models
 from consuly.adapters.llm.gateway import PydanticAIGateway
+from consuly.adapters.tools.config import load_tools
+from consuly.adapters.tools.modules import build_tools
 from consuly.adapters.workflows.runner import Runner
 from consuly.api.access import PasswordGate
 from consuly.api.routes import Services, router
 from consuly.application.collaboration import Collaboration
 from consuly.application.controls import Controls
-from consuly.application.ports import ModelGateway
+from consuly.application.ports import ModelGateway, Tool
 from consuly.application.queries import Queries
 from consuly.application.run import Run
 from consuly.domain.models import DomainError, Unknown
@@ -44,10 +46,15 @@ class Health(BaseModel):
 
 
 def create_app(
-    settings: Settings, env: Mapping[str, str] = os.environ, models: ModelGateway | None = None
+    settings: Settings,
+    env: Mapping[str, str] = os.environ,
+    models: ModelGateway | None = None,
+    tools: Sequence[Tool] | None = None,
 ) -> FastAPI:
     specs = load_models(settings.models_file) if settings.models_file else {}
     gateway = models or PydanticAIGateway.from_specs(specs, env)
+    if tools is None:
+        tools = build_tools(load_tools(settings.tools_file)) if settings.tools_file else []
     keys = [env.get(spec.api_key_env, "") for spec in specs.values() if spec.api_key_env]
     database_password = make_url(settings.database_url).password or ""
     redactor = Redactor([settings.password, database_password, *keys])
@@ -65,6 +72,7 @@ def create_app(
         controls=Controls(database, redactor),
         queries=Queries(database),
         models=gateway.aliases,
+        tools=tools,
     )
 
     async def database_ready() -> bool:
@@ -81,7 +89,8 @@ def create_app(
         """Resume interrupted runs as soon as the database is there."""
         while True:
             if await database_ready():
-                run = Run(agents_database, Collaboration(agents_database, redactor), gateway)
+                work = Collaboration(agents_database, redactor)
+                run = Run(agents_database, work, gateway, tools)
                 try:
                     runner = Runner(run, settings.database_url)
                     await runner.open()

@@ -1,7 +1,7 @@
 import asyncio
 import time
 from base64 import b64encode
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -13,9 +13,11 @@ from sqlalchemy import create_engine, text
 
 from consuly.adapters.workflows.runner import Runner
 from consuly.api.app import create_app
+from consuly.application.ports import Tool, ToolRequest
 from consuly.application.run import Run, WorkResult
 from consuly.settings import Settings
 from crew import Script, ScriptedModels, default_script
+from tools import FakeTool
 
 pytestmark = pytest.mark.db
 PASSWORD = "p" * 40
@@ -23,8 +25,10 @@ AUTH = {"Authorization": "Basic " + b64encode(f"ana:{PASSWORD}".encode()).decode
 
 
 @contextmanager
-def api(urls: tuple[str, str], script: Script = default_script) -> Iterator[TestClient]:
-    app = create_app(Settings(urls[1], PASSWORD), {}, ScriptedModels(script))
+def api(
+    urls: tuple[str, str], script: Script = default_script, tools: Sequence[Tool] = ()
+) -> Iterator[TestClient]:
+    app = create_app(Settings(urls[1], PASSWORD), {}, ScriptedModels(script), tools)
     with TestClient(app, headers=AUTH) as client:
         wait_until(lambda: client.get("/readyz").status_code == 200)
         yield client
@@ -43,11 +47,13 @@ def post(client: TestClient, path: str, body: dict[str, Any], status: int) -> An
     return response.json() if response.content else None
 
 
-def prepare(client: TestClient) -> tuple[str, dict[str, Any]]:
+def prepare(client: TestClient, tools: Sequence[str] = ()) -> tuple[str, dict[str, Any]]:
     """An objective, and the body that runs it."""
 
     def agent(role: str, model: str) -> str:
-        body = {"name": role, "role": role, "model": model}
+        body: dict[str, Any] = {"name": role, "role": role, "model": model}
+        if role == "worker":
+            body["tools"] = list(tools)
         return str(post(client, "/api/agents", body, 201)["id"])
 
     crew = {
@@ -186,6 +192,33 @@ def test_pause_resume_and_stop_over_http(database_urls: tuple[str, str]) -> None
         assert len(calls) == 3
         body = {"action": "resume", "scope": "objective", "target": id, "reason": "x"}
         assert post(client, "/api/controls", body, 409) == {"detail": "a stop is final"}
+
+
+def test_agents_get_only_tools_that_are_switched_on(database_urls: tuple[str, str]) -> None:
+    async def script(model: str, answer: type, context: dict[str, Any]) -> object:
+        if answer is WorkResult and "your_tool_uses" not in context:
+            return ToolRequest("note", {"text": "hello"})
+        return await default_script(model, answer, context)
+
+    with api(database_urls, script, [FakeTool()]) as client:
+        assert client.get("/api/tools").json() == [
+            {"name": "note", "description": "Take a note.", "max_uses": 200}
+        ]
+        agent = {"name": "x", "role": "worker", "model": "model-1", "tools": ["fetch"]}
+        assert "not switched on" in str(post(client, "/api/agents", agent, 409))
+        agent = {"name": "x", "role": "planner", "model": "model-1", "tools": ["note"]}
+        assert "only workers" in str(post(client, "/api/agents", agent, 409))
+
+        id, crew = prepare(client, ["note"])
+        post(client, f"/api/objectives/{id}/run", crew, 202)
+        wait_until(lambda: status(client, id) == "criteria_met")
+        uses = client.get(f"/api/objectives/{id}").json()["history"]["tool_uses"]
+        assert [(u["tool"], u["status"]) for u in uses] == [("note", "succeeded")] * 2
+        [use] = client.get(f"/api/attempts/{uses[0]['attempt_id']}/tools").json()
+        assert use["call"]["arguments"] == '{"text": "hello"}'
+        assert use["decision"]["decided_by"] == "consuly"
+        assert use["result"]["text"] == "noted hello"
+        assert client.get(f"/api/attempts/{uuid4()}/tools").status_code == 404
 
 
 def test_mistakes_get_a_clear_answer(database_urls: tuple[str, str]) -> None:

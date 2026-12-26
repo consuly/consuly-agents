@@ -9,8 +9,10 @@ can reach through tools.
 
 | Threat | Defence now | Still missing |
 |---|---|---|
-| Prompt injection spreads between agents through findings | Another agent must review each finding. Prompts mark what other agents wrote as data, which lowers the risk but does not remove it | Tool isolation |
-| An agent misuses a tool | `Agent.may_use` denies by default. No tools exist | Enforcement in the tool runner, human approval, sandboxing |
+| Prompt injection spreads between agents through findings | Another agent must review each finding. Prompts mark what other agents wrote as data, which lowers the risk but does not remove it. Text never grants a permission | Tool isolation |
+| An agent misuses a tool | Tools are off by default. The admin's file, the agent's registration and the gate must all allow each use, and only the stored request runs ([0009](adr/0009-tools.md)) | Human approval, sandboxing |
+| A tool reaches our own network | Every address, also after a redirect, must be public, and the connection uses the address that was checked | |
+| Data leaves through a tool, for example inside a URL | A list of allowed domains. Known secrets are removed from requests | With `"*"`, nothing prevents it. Do not combine it with confidential data |
 | Someone rewrites history | Append-only database role, hash chain | Storing chain heads outside the database |
 | A key leaks into the ledger | Known values and common key formats are redacted | Encoded or split keys are not recognised |
 | Prompts are sent to the wrong server | Endpoints are always explicit; ambient variables are ignored | An allow-list of hosts |
@@ -22,7 +24,8 @@ can reach through tools.
 ## Conditions for the next features
 
 - **Before the first endpoint that serves data:** an accepted authentication ADR. Done: [0006](adr/0006-access.md).
-- **Before the first tool:** an accepted ADR on permissions, approval and isolation.
+- **Before the first tool:** an accepted ADR on permissions, approval and isolation. Done:
+  [0009](adr/0009-tools.md). Tools that run code still need one on isolation.
 - **Before agents run unattended:** enforced budgets and a way to stop everything. Done:
   [0007](adr/0007-orchestration-and-control.md).
 

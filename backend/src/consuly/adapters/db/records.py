@@ -15,6 +15,8 @@ from sqlalchemy import (
     Table,
     Text,
     Uuid,
+    case,
+    func,
     insert,
     select,
     update,
@@ -23,7 +25,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from consuly.adapters.db.ledger import metadata
-from consuly.application.ports import History, Record
+from consuly.application.ports import History, Record, ToolSummary, ToolUse
 from consuly.domain.models import (
     Agent,
     Attempt,
@@ -36,6 +38,10 @@ from consuly.domain.models import (
     Review,
     Role,
     Task,
+    ToolCall,
+    ToolDecision,
+    ToolOutcome,
+    ToolResult,
 )
 
 
@@ -102,6 +108,25 @@ reviews = _table(
     Column("criteria_met", Boolean),
     Column("feedback", Text),
 )
+tool_calls = _table(
+    "tool_calls",
+    Column("attempt_id", Uuid),
+    Column("tool", Text),
+    Column("arguments", Text),
+)
+tool_decisions = _table(
+    "tool_decisions",
+    Column("tool_call_id", Uuid),
+    Column("approved", Boolean),
+    Column("decided_by", Text),
+    Column("reason", Text),
+)
+tool_results = _table(
+    "tool_results",
+    Column("tool_call_id", Uuid),
+    Column("outcome", Text),
+    Column("text", Text),
+)
 
 
 class PostgresRecords:
@@ -159,13 +184,7 @@ class PostgresRecords:
 
     async def history(self, objective_id: UUID) -> History:
         async def rows(table: Table, *joins: Table) -> Sequence[Row[Any]]:
-            query = select(table)
-            for left, right in zip((table, *joins), joins, strict=False):
-                query = query.join(right, left.c[f"{right.name[:-1]}_id"] == right.c.id)
-            owner = (table, *joins)[-1]
-            query = query.where(owner.c.objective_id == objective_id)
-            result = await self._connection.execute(query.order_by(table.c.created_at, table.c.id))
-            return result.all()
+            return await self._rows(objective_id, table, *joins)
 
         return History(
             tasks=[_task(row) for row in await rows(tasks)],
@@ -176,7 +195,91 @@ class PostgresRecords:
                 Review(r.id, r.objective_id, r.reviewer_id, r.criteria_met, r.feedback)
                 for r in await rows(reviews)
             ],
+            tool_uses=await self._tool_summaries(objective_id),
         )
+
+    async def tool_call(self, id: UUID) -> ToolCall | None:
+        row = await self._get(tool_calls, id)
+        return row and _tool_call(row)
+
+    async def tool_decision(self, call_id: UUID) -> ToolDecision | None:
+        query = select(tool_decisions).where(tool_decisions.c.tool_call_id == call_id)
+        row = (await self._connection.execute(query)).first()
+        return _tool_decision(row) if row else None
+
+    async def tool_uses(self, attempt_id: UUID) -> Sequence[ToolUse]:
+        calls = (
+            await self._connection.execute(
+                select(tool_calls)
+                .where(tool_calls.c.attempt_id == attempt_id)
+                .order_by(tool_calls.c.created_at, tool_calls.c.id)
+            )
+        ).all()
+        ids = [row.id for row in calls]
+
+        async def by_call(table: Table) -> dict[UUID, Row[Any]]:
+            query = select(table).where(table.c.tool_call_id.in_(ids))
+            return {row.tool_call_id: row for row in await self._connection.execute(query)}
+
+        decisions, results = await by_call(tool_decisions), await by_call(tool_results)
+        return [
+            ToolUse(
+                _tool_call(row),
+                row.created_at,
+                _tool_decision(decisions[row.id]) if row.id in decisions else None,
+                _tool_result(results[row.id]) if row.id in results else None,
+            )
+            for row in calls
+        ]
+
+    async def tool_count(self, objective_id: UUID, tool: str) -> int:
+        query = (
+            select(func.count())
+            .select_from(tool_calls)
+            .join(attempts, tool_calls.c.attempt_id == attempts.c.id)
+            .join(tasks, attempts.c.task_id == tasks.c.id)
+            .outerjoin(tool_decisions, tool_decisions.c.tool_call_id == tool_calls.c.id)
+            .where(
+                tasks.c.objective_id == objective_id,
+                tool_calls.c.tool == tool,
+                tool_decisions.c.approved.is_not(False),
+            )
+        )
+        return await self._connection.scalar(query) or 0
+
+    async def tool_records(self, objective_id: UUID) -> Sequence[Record]:
+        path = (tool_calls, attempts, tasks)
+        return [
+            *map(_tool_call, await self._rows(objective_id, *path)),
+            *map(_tool_decision, await self._rows(objective_id, tool_decisions, *path)),
+            *map(_tool_result, await self._rows(objective_id, tool_results, *path)),
+        ]
+
+    async def _tool_summaries(self, objective_id: UUID) -> Sequence[ToolSummary]:
+        status = case(
+            (tool_decisions.c.approved.is_(False), ToolOutcome.REFUSED.value),
+            else_=func.coalesce(tool_results.c.outcome, "open"),
+        )
+        rows = await self._connection.execute(
+            select(tool_calls.c.id, tool_calls.c.attempt_id, tool_calls.c.tool, status)
+            .join(attempts, tool_calls.c.attempt_id == attempts.c.id)
+            .join(tasks, attempts.c.task_id == tasks.c.id)
+            .outerjoin(tool_decisions, tool_decisions.c.tool_call_id == tool_calls.c.id)
+            .outerjoin(tool_results, tool_results.c.tool_call_id == tool_calls.c.id)
+            .where(tasks.c.objective_id == objective_id)
+            .order_by(tool_calls.c.created_at, tool_calls.c.id)
+        )
+        return [ToolSummary(*row) for row in rows]
+
+    async def _rows(self, objective_id: UUID, table: Table, *joins: Table) -> Sequence[Row[Any]]:
+        """Rows of one objective, oldest first. The joins lead to the table that names it."""
+        query = select(table)
+        for left, right in zip((table, *joins), joins, strict=False):
+            query = query.join(right, left.c[f"{right.name[:-1]}_id"] == right.c.id)
+        owner = (table, *joins)[-1]
+        query = query.where(owner.c.objective_id == objective_id)
+        result = await self._connection.execute(query.order_by(table.c.created_at, table.c.id))
+        return result.all()
 
     async def _get(self, table: Table, id: UUID, *, lock: bool = False) -> Row[Any] | None:
         query = select(table).where(table.c.id == id)
@@ -234,6 +337,18 @@ def _finding(row: Row[Any]) -> Finding:
     )
 
 
+def _tool_call(row: Row[Any]) -> ToolCall:
+    return ToolCall(row.id, row.attempt_id, row.tool, row.arguments)
+
+
+def _tool_decision(row: Row[Any]) -> ToolDecision:
+    return ToolDecision(row.id, row.tool_call_id, row.approved, row.decided_by, row.reason)
+
+
+def _tool_result(row: Row[Any]) -> ToolResult:
+    return ToolResult(row.id, row.tool_call_id, ToolOutcome(row.outcome), row.text)
+
+
 def _to_row(
     record: Record,
 ) -> tuple[Table, dict[str, Any]]:
@@ -289,4 +404,23 @@ def _to_row(
                 "evidence": list(record.evidence),
                 "status": record.status.value,
                 "reviewed_by": record.reviewed_by,
+            }
+        case ToolCall():
+            return tool_calls, {
+                "attempt_id": record.attempt_id,
+                "tool": record.tool,
+                "arguments": record.arguments,
+            }
+        case ToolDecision():
+            return tool_decisions, {
+                "tool_call_id": record.call_id,
+                "approved": record.approved,
+                "decided_by": record.decided_by,
+                "reason": record.reason,
+            }
+        case ToolResult():
+            return tool_results, {
+                "tool_call_id": record.call_id,
+                "outcome": record.outcome.value,
+                "text": record.text,
             }

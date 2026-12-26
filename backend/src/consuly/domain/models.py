@@ -112,6 +112,46 @@ class Report:
     summary: str
 
 
+class ToolOutcome(StrEnum):
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    REFUSED = "refused"
+    UNKNOWN = "unknown"
+    """It started, but nobody knows whether it took effect. It is not repeated."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """What an agent asked a tool to do. Exactly this is approved, and exactly this runs."""
+
+    id: UUID
+    attempt_id: UUID
+    tool: str
+    arguments: str
+    """JSON, with secrets removed."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDecision:
+    """Whether a tool call may run. There is only one for each call."""
+
+    id: UUID
+    call_id: UUID
+    approved: bool
+    decided_by: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult:
+    """What a tool returned. The text often comes from strangers, so it is untrusted."""
+
+    id: UUID
+    call_id: UUID
+    outcome: ToolOutcome
+    text: str
+
+
 @dataclass(frozen=True, slots=True)
 class Review:
     """A reviewer's comparison of the results with the success criteria."""

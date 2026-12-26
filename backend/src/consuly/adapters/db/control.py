@@ -169,6 +169,10 @@ class PostgresBudget:
             )
         )
 
+    async def started(self, action_id: UUID) -> bool:
+        query = select(exists().where(reservations.c.id == action_id))
+        return bool(await self._connection.scalar(query))
+
     async def settle(self, action_id: UUID, used: Amount) -> bool:
         result = await self._connection.execute(
             update(reservations)

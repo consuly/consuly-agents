@@ -9,7 +9,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-18T10:49:30.412455247Z"
+exclude-newer = "2026-12-18T15:48:54.112179031Z"
 exclude-newer-span = "P7D"
 
 [[package]]
@@ -372,6 +372,7 @@ dependencies = [
     { name = "alembic" },
     { name = "dbos" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-ai-slim", extra = ["anthropic", "google", "openai"] },
@@ -382,7 +383,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "import-linter" },
     { name = "mypy" },
     { name = "pre-commit" },
@@ -396,6 +396,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.18" },
     { name = "dbos", specifier = ">=3.8" },
     { name = "fastapi", specifier = ">=0.130" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "google", "openai"], specifier = ">=2.70" },
@@ -406,7 +407,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.28" },
     { name = "import-linter", specifier = ">=2.9" },
     { name = "mypy", specifier = ">=1.19" },
     { name = "pre-commit", specifier = ">=4.5" },
