@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from consuly.adapters.db.database import PostgresDatabase
 from consuly.adapters.workflows.runner import Runner
 from consuly.application.collaboration import Collaboration
-from consuly.application.ports import CallLimit, Picture, Reply, Tool, ToolRequest
+from consuly.application.ports import NO_IMAGES, CallLimit, Picture, Reply, Tool, ToolRequest
 from consuly.application.run import (
     Crew,
     Plan,
@@ -47,7 +47,7 @@ class ScriptedModels:
     aliases: Sequence[str] = ("plan-model", "model-1", "model-2", "review-model")
     max_parallel: int = 1000
     seeing: Sequence[str] = ()
-    seen: list[Sequence[Picture]] = field(default_factory=list)
+    seen: list[Mapping[str, Picture]] = field(default_factory=list)
     """The images of each call."""
     slots: dict[str, asyncio.Semaphore] = field(default_factory=dict)
 
@@ -65,7 +65,7 @@ class ScriptedModels:
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
-        images: Sequence[Picture] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> CallLimit:
         return CallLimit(100, Decimal("0.01"), 120)
 
@@ -77,7 +77,7 @@ class ScriptedModels:
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
-        images: Sequence[Picture] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> Reply[T]:
         self.calls.append((model, answer.__name__))
         self.seen.append(images)

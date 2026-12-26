@@ -25,8 +25,11 @@ The runner did not change. The picture leaves the VM as base64 text, and both to
 **Only workers whose model can see get the tool.** The admin says so with `images = true` in the models file. The planner is told how many
 workers that is. A worker sees its last two pictures, and other workers only get its report.
 
-**A reviewer whose model can see gets pictures too:** the last one of each of the four newest reports that have any. In our first real run, two
-workers described the same picture differently, and a reviewer without it could not tell who was right.
+**A reviewer whose model can see gets pictures too:** the four newest of all finished attempts. In our first real run, two workers described
+the same picture differently, and a reviewer without it could not tell who was right.
+
+**Every picture has one name for all agents,** such as `picture-2ddd99d8`, from the identifier of its use. When each prompt numbered its own
+pictures, a reviewer took the "Image 1" that it got for the "Image 1" of a report, and described the wrong one.
 
 **Budget.** Providers count images differently. We reserve 2,500 tokens and one for 400 pixels, more than the rules that
 Anthropic, OpenAI and Google publish. A server behind `openai-compatible` may have other rules.

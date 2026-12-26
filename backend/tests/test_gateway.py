@@ -188,11 +188,11 @@ def test_images_come_before_the_prompt_and_are_reserved() -> None:
     async def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         [part] = messages[0].parts
         assert isinstance(part, UserPromptPart)
-        assert part.content == ["Image 1:", BinaryContent(b"png", media_type="image/png"), "Hi"]
+        assert part.content == ["picture-1:", BinaryContent(b"png", media_type="image/png"), "Hi"]
         return ModelResponse(parts=[ToolCallPart("answer", {"name": "Singapore", "population": 6})])
 
     model = gateway(Provider.OPENAI, FunctionModel(reply))
-    images = [Picture(b"png", 1280, 3000)]
+    images = {"picture-1": Picture(b"png", 1280, 3000)}
     result = asyncio.run(model.ask("m", instructions="", prompt="Hi", answer=City, images=images))
     assert result.value == City("Singapore", 6)
     alone = model.limit("m", instructions="", prompt="Hi", answer=City).tokens

@@ -43,6 +43,7 @@ from pydantic_ai.usage import RequestUsage
 
 from consuly.adapters.llm.config import ModelSpec, Provider
 from consuly.application.ports import (
+    NO_IMAGES,
     CallLimit,
     ModelBusy,
     ModelRefused,
@@ -150,7 +151,7 @@ class PydanticAIGateway:
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
-        images: Sequence[Picture] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> CallLimit:
         target = self._target(model)
         # A token is at least one byte, so this can only be too high. The margin
@@ -160,7 +161,7 @@ class PydanticAIGateway:
         for tool in offered:
             text += tool.name + (tool.description or "") + json.dumps(tool.parameters_json_schema)
         input_tokens = len(text.encode()) + 1000 * len(offered)
-        input_tokens += sum(map(_image_tokens, images))
+        input_tokens += sum(map(_image_tokens, images.values()))
         priced = ModelResponse(
             parts=[],
             usage=RequestUsage(input_tokens=input_tokens, output_tokens=target.max_output_tokens),
@@ -182,15 +183,15 @@ class PydanticAIGateway:
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
-        images: Sequence[Picture] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> Reply[T]:
         target = self._target(model)
         settings = ModelSettings(max_tokens=target.max_output_tokens, max_retries=0)
         if target.extra_body:
             settings["extra_body"] = dict(target.extra_body)
         content: list[UserContent] = []
-        for number, image in enumerate(images, 1):
-            content += [f"Image {number}:", BinaryContent(image.png, media_type="image/png")]
+        for name, image in images.items():
+            content += [f"{name}:", BinaryContent(image.png, media_type="image/png")]
         question = UserPromptPart([*content, prompt] if images else prompt)
         # Only the type of an error goes on: its text can contain the prompt.
         try:

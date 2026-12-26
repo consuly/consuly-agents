@@ -201,14 +201,15 @@ def test_a_worker_builds_a_page_and_looks_at_it(
         async with team.database.transaction() as tx:
             history = await tx.records.history(team.objective.id)
         code, shot = json.loads(history.reports[0].summary)
-        assert "image" not in code
-        assert shot["image"] == "Image 1"
+        assert "picture" not in code
         assert [u.has_image for u in history.tool_uses] == [False, True]
         # Only the question after the picture has it. This reviewer cannot see.
-        assert [list(seen) for seen in team.models.seen if seen] == [
-            [Picture(png(400, 500), 400, 500)]
-        ]
         call = history.tool_uses[1].call_id
+        name = f"picture-{str(call)[:8]}"
+        assert shot["picture"] == name
+        assert [seen for seen in team.models.seen if seen] == [
+            {name: Picture(png(400, 500), 400, 500)}
+        ]
         assert await queries.image(team.objective.id, call) == png(400, 500)
         for objective, use in ((uuid4(), call), (team.objective.id, history.tool_uses[0].call_id)):
             with pytest.raises(Unknown):
@@ -233,7 +234,7 @@ async def three_pictures(model: str, answer: type, context: dict[str, Any]) -> o
     uses = context.get("your_tool_uses", [])
     if len(uses) < 3:
         return ToolRequest("note", {"text": str(len(uses) + 1)})
-    return WorkResult(True, json.dumps([use.get("image") for use in uses]))
+    return WorkResult(True, json.dumps([use["picture"] for use in uses]))
 
 
 @pytest.mark.db
@@ -244,8 +245,8 @@ def test_a_worker_sees_only_its_last_pictures(database_urls: tuple[str, str]) ->
         assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
         async with team.database.transaction() as tx:
             history = await tx.records.history(team.objective.id)
-        assert history.reports[0].summary == '[null, "Image 1", "Image 2"]'
-        heights = [[image.height for image in seen] for seen in team.models.seen]
+        assert json.loads(history.reports[0].summary)[1:] == list(team.models.seen[4])
+        heights = [[image.height for image in seen.values()] for seen in team.models.seen]
         assert heights == [[], [], [1], [1, 2], [2, 3], []]
         assert max(map(len, heights)) == MAX_IMAGES
         assert "Only" not in history.tasks[0].instructions
@@ -255,18 +256,16 @@ def test_a_worker_sees_only_its_last_pictures(database_urls: tuple[str, str]) ->
 
 
 @pytest.mark.db
-def test_the_reviewer_sees_the_last_picture_of_the_newest_reports(
+def test_the_reviewer_sees_the_newest_pictures_under_the_names_in_the_reports(
     database_urls: tuple[str, str],
 ) -> None:
     async def script(model: str, answer: type, context: dict[str, Any]) -> object:
         if answer is Plan:
-            tasks = [PlannedTask(str(n), "", (n - 1,) if n else ()) for n in range(6)]
-            return Plan(tuple(tasks))
+            return Plan(tuple(PlannedTask(str(n), "", (n - 1,) if n else ()) for n in range(4)))
         if answer is ReviewResult:
-            named = [(r["task"], r.get("image")) for r in context["reports"]]
-            return ReviewResult(True, json.dumps(named))
+            return ReviewResult(True, json.dumps([r.get("pictures") for r in context["reports"]]))
         number, uses = int(context["your_task"]["title"]), context.get("your_tool_uses", [])
-        if number == 4 or len(uses) == 2:  # Task 4 takes no picture.
+        if number == 2 or len(uses) == 2:  # Task 2 takes no picture.
             return WorkResult(True, "done")
         return ToolRequest("note", {"text": str(10 * (number + 1) + len(uses))})
 
@@ -276,11 +275,12 @@ def test_the_reviewer_sees_the_last_picture_of_the_newest_reports(
         assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
         async with team.database.transaction() as tx:
             history = await tx.records.history(team.objective.id)
-        named = [None, "Image 1", "Image 2", "Image 3", None, "Image 4"]
-        assert json.loads(history.reviews[0].feedback) == [[str(n), i] for n, i in enumerate(named)]
-        heights = [image.height for image in team.models.seen[-1]]
-        assert heights == [21, 31, 41, 61]
-        assert len(heights) == MAX_REVIEW_IMAGES
+        first, second, third, fourth = json.loads(history.reviews[0].feedback)
+        assert (len(first), third) == (2, None)
+        seen = team.models.seen[-1]
+        assert list(seen) == second + fourth
+        assert [image.height for image in seen.values()] == [20, 21, 40, 41]
+        assert len(seen) == MAX_REVIEW_IMAGES
 
     run_crew(database_urls, scenario, script, tools=[FakeTool(act=picture, shows_images=True)])
 
@@ -340,7 +340,12 @@ def test_after_a_restart_the_worker_still_sees_its_picture(
         second = ScriptedModels(three_pictures, seeing=seeing)
         async with crew_team(database_urls[1], second, tools=[tool]) as again:
             assert await again.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
-        assert [[i.height for i in seen] for seen in second.seen] == [[1], [1, 2], [2, 3], []]
+        assert [[i.height for i in seen.values()] for seen in second.seen] == [
+            [1],
+            [1, 2],
+            [2, 3],
+            [],
+        ]
         assert tool.ran == ["1", "2", "3"]
 
     asyncio.run(asyncio.wait_for(scenario(), 30))

@@ -5,6 +5,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Protocol
 from uuid import UUID
 
@@ -66,6 +67,9 @@ class Picture:
     png: bytes
     width: int
     height: int
+
+
+NO_IMAGES: Mapping[str, Picture] = MappingProxyType({})
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,7 +193,7 @@ class ModelGateway(Protocol):
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
-        images: Sequence[Picture] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> CallLimit: ...
 
     async def ask[T](
@@ -200,11 +204,12 @@ class ModelGateway(Protocol):
         prompt: str,
         answer: type[T],
         tools: Sequence[Tool] = (),
-        images: Sequence[Picture] = (),
+        images: Mapping[str, Picture] = NO_IMAGES,
     ) -> Reply[T]:
         """Makes one request, without retries, so that every request is counted.
 
-        The model gives its answer, or asks for one of the tools. It never runs them.
+        The model gives its answer, or asks for one of the tools. It never runs them. It sees each
+        image after its name.
 
         Raises ModelBusy or ModelRefused, with a reason that holds no content, only if
         nothing was charged. After any other error, assume that it was.
