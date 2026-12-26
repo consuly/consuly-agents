@@ -101,7 +101,7 @@ downloader runs pip and npm without a network, and the exit connects it to PyPI 
 ([ADR 0013](adr/0013-packages.md)).
 
 `screenshot` opens a stored page with a browser in such a VM. The picture is stored, and the worker's model gets it
-with the next question. Only models with `images = true` in the models file get this tool
+with the next question. The reviewer gets the last picture of each of the newest reports. Only models with `images = true` in the models file get this tool
 ([ADR 0014](adr/0014-screenshots.md)).
 
 All tools of a crew should be given to all its workers: any of them may get a task that needs one.

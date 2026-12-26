@@ -71,7 +71,7 @@ class Screenshot:
             "did not find. There is no network: fonts, scripts and images from other sites are "
             "missing, so store what the page needs. Nothing is installed or built: use 'code' "
             f"for that first. The page has {PAGE_SECONDS} seconds. You see your last two "
-            f"pictures, so describe in your answer what others need to know.{wait}"
+            f"pictures. Other workers do not, so describe what they need to know.{wait}"
         )
 
     @property

@@ -23,7 +23,10 @@ The runner did not change. The picture leaves the VM as base64 text, and both to
 `GET /api/objectives/{id}/images/{call_id}` shows it.
 
 **Only workers whose model can see get the tool.** The admin says so with `images = true` in the models file. The planner is told how many
-workers that is. A worker sees its last two pictures. Others, also the reviewer, only get its report.
+workers that is. A worker sees its last two pictures, and other workers only get its report.
+
+**A reviewer whose model can see gets pictures too:** the last one of each of the four newest reports that have any. In our first real run, two
+workers described the same picture differently, and a reviewer without it could not tell who was right.
 
 **Budget.** Providers count images differently. We reserve 2,500 tokens and one for 400 pixels, more than the rules that
 Anthropic, OpenAI and Google publish. A server behind `openai-compatible` may have other rules.

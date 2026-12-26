@@ -23,7 +23,15 @@ from consuly.adapters.tools.sandbox import Sandbox
 from consuly.adapters.tools.screenshot import Screenshot
 from consuly.application.ports import Picture, ToolOutput, ToolRequest
 from consuly.application.queries import Queries
-from consuly.application.run import MAX_IMAGES, Outcome, Plan, PlannedTask, WorkResult
+from consuly.application.run import (
+    MAX_IMAGES,
+    MAX_REVIEW_IMAGES,
+    Outcome,
+    Plan,
+    PlannedTask,
+    ReviewResult,
+    WorkResult,
+)
 from consuly.domain.models import Unknown
 from crew import CrewTeam, ScriptedModels, crew_team, default_script, run_crew
 from test_code import program
@@ -196,7 +204,7 @@ def test_a_worker_builds_a_page_and_looks_at_it(
         assert "image" not in code
         assert shot["image"] == "Image 1"
         assert [u.has_image for u in history.tool_uses] == [False, True]
-        # Only the question after the picture has it. The planner and the reviewer do not.
+        # Only the question after the picture has it. This reviewer cannot see.
         assert [list(seen) for seen in team.models.seen if seen] == [
             [Picture(png(400, 500), 400, 500)]
         ]
@@ -244,6 +252,37 @@ def test_a_worker_sees_only_its_last_pictures(database_urls: tuple[str, str]) ->
 
     tool = FakeTool(act=picture, shows_images=True)
     run_crew(database_urls, scenario, three_pictures, tools=[tool])
+
+
+@pytest.mark.db
+def test_the_reviewer_sees_the_last_picture_of_the_newest_reports(
+    database_urls: tuple[str, str],
+) -> None:
+    async def script(model: str, answer: type, context: dict[str, Any]) -> object:
+        if answer is Plan:
+            tasks = [PlannedTask(str(n), "", (n - 1,) if n else ()) for n in range(6)]
+            return Plan(tuple(tasks))
+        if answer is ReviewResult:
+            named = [(r["task"], r.get("image")) for r in context["reports"]]
+            return ReviewResult(True, json.dumps(named))
+        number, uses = int(context["your_task"]["title"]), context.get("your_tool_uses", [])
+        if number == 4 or len(uses) == 2:  # Task 4 takes no picture.
+            return WorkResult(True, "done")
+        return ToolRequest("note", {"text": str(10 * (number + 1) + len(uses))})
+
+    async def scenario(team: CrewTeam) -> None:
+        team.models.seeing = ("model-1", "model-2", "review-model")
+        await team.start()
+        assert await team.runner.wait(team.objective.id) is Outcome.CRITERIA_MET
+        async with team.database.transaction() as tx:
+            history = await tx.records.history(team.objective.id)
+        named = [None, "Image 1", "Image 2", "Image 3", None, "Image 4"]
+        assert json.loads(history.reviews[0].feedback) == [[str(n), i] for n, i in enumerate(named)]
+        heights = [image.height for image in team.models.seen[-1]]
+        assert heights == [21, 31, 41, 61]
+        assert len(heights) == MAX_REVIEW_IMAGES
+
+    run_crew(database_urls, scenario, script, tools=[FakeTool(act=picture, shows_images=True)])
 
 
 @pytest.mark.db
