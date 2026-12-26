@@ -213,6 +213,7 @@ def test_proxy_variables_are_ignored(port: int, monkeypatch: pytest.MonkeyPatch)
 def test_the_certificate_must_match_the_name(tmp_path: Path) -> None:
     certificate, key = create(tmp_path, SITE)
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certificate, key)
     Site.seen = []
     with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
@@ -315,7 +316,7 @@ def test_the_file_decides_which_tools_exist(tmp_path: Path) -> None:
     file.write_text('[fetch]\nmode = "automatic"\ndomains = ["Example.com"]\nmax_uses = 3\n')
     [tool] = build_tools(load_tools(file), {})
     assert (tool.name, tool.max_uses) == ("fetch", 3)
-    assert "example.com" in tool.description
+    assert tool.description.endswith("Works only for these domains: example.com.")
     old = tool.policy
     file.write_text('[fetch]\nmode = "automatic"\ndomains = ["*"]\nmax_uses = 3\n')
     assert build_tools(load_tools(file), {})[0].policy != old
