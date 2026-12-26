@@ -55,6 +55,8 @@ dev-ui: ## Run the UI with reload; it proxies to the API
 
 up: ## Build and start Consuly on http://127.0.0.1:8000
 	$(CONTAINER_ENGINE) build -t consuly:local -f Containerfile .
+	@if $(CONTAINER_ENGINE) compose config --services | grep -qx downloader; then \
+	  $(CONTAINER_ENGINE) build -t consuly-downloader:local --target downloader -f Containerfile .; fi
 	$(CONTAINER_ENGINE) compose up -d --no-build --wait app
 
 down: ## Stop Consuly and keep its data

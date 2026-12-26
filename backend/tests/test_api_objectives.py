@@ -277,7 +277,8 @@ def test_mistakes_get_a_clear_answer(database_urls: tuple[str, str]) -> None:
     with api(database_urls) as client:
         id, crew = prepare(client)
         missing = f"/api/objectives/{uuid4()}"
-        for path in (missing, f"{missing}/events", f"{missing}/verification"):
+        files = f"{missing}/files/{uuid4()}"
+        for path in (missing, f"{missing}/events", f"{missing}/verification", files):
             assert client.get(path).status_code == 404
         post(client, f"{missing}/run", crew, 404)
         post(client, "/api/agents", {"name": "x", "role": "worker", "model": "nope"}, 409)

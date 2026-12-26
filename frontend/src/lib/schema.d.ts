@@ -175,6 +175,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/objectives/{id}/files/{call_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stored Files
+         * @description The files that a tool use left behind, by path. Agents wrote them. A request that waits for
+         *     approval names the uses it would start from in `start_from`.
+         */
+        get: operations["getStoredFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/objectives/{id}/run": {
         parameters: {
             query?: never;
@@ -808,6 +829,11 @@ export interface components {
              * Format: uuid
              */
             call_id: string;
+            /**
+             * Paths
+             * @default []
+             */
+            paths: string[];
             /** Status */
             status: string;
             /** Tool */
@@ -822,6 +848,11 @@ export interface components {
             asked_at: string;
             call: components["schemas"]["ToolCall"];
             decision: components["schemas"]["ToolDecision"] | null;
+            /**
+             * Paths
+             * @default []
+             */
+            paths: string[];
             result: components["schemas"]["ToolResult"] | null;
         };
         /** ValidationError */
@@ -1192,6 +1223,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LedgerEvent"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getStoredFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

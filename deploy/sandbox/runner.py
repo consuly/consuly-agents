@@ -2,10 +2,13 @@
 """Runs agent code in Kata VMs. A root service, reached only through its Unix socket.
 
 It can start VMs, so it amounts to root. That is why it takes nothing from a caller but files, a
-command and a time limit, and why everything else is fixed here. See docs/adr/0011-sandbox.md.
+command, packages and a time limit, and why everything else is fixed here. See
+docs/adr/0011-sandbox.md.
 
-POST /run  {"files": [{"path", "text"}], "command", "seconds"}
-200        {"exit_code": number, or null after the time limit, "stdout", "stderr"}
+POST /run  {"files": [{"path", "text"}], "command", "seconds", "archives": [{"name", "bytes"}]}
+           on one line, then the content of the archives. They are optional.
+200        {"exit_code": number, or null after the time limit, "stdout", "stderr",
+            "files": [{"path", "text"}] in the folder at the end, "left_out": number of others}
 otherwise  {"error"}
 """
 
@@ -14,6 +17,7 @@ import grp
 import json
 import os
 import platform
+import re
 import select
 import signal
 import socket
@@ -49,13 +53,20 @@ FLAGS = [
     # Both live in the VM's memory.
     "--tmpfs=/work:rw,size=256m,mode=1777",
     "--tmpfs=/tmp:rw,size=128m,mode=1777",
+    # Packages contain compiled code, which the others do not let run.
+    "--tmpfs=/packages:rw,exec,size=450m,mode=1777",
 ]
 MAX_PARALLEL = 2
 MAX_SECONDS = 300
 START_SECONDS = 45
 """For the VM to start and to answer, beyond the time that the command gets."""
 REMOVE_SECONDS = 15
-MAX_REQUEST = 4_000_000
+MAX_REQUEST = 110_000_000
+MAX_ARCHIVES = 400
+ARCHIVE = re.compile(
+    r"[A-Za-z0-9_][A-Za-z0-9._+!-]{0,190}\.whl"
+    r"|(/?node_modules/(@[A-Za-z0-9~_-][A-Za-z0-9~._-]*/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*){1,10}"
+)
 MAX_RESULT = 4_000_000
 MAX_NOTES = 10_000
 
@@ -123,7 +134,9 @@ def sweep() -> None:
         remove(name)
 
 
-def run(request: dict[str, Any], caller: socket.socket | None = None) -> dict[str, Any]:
+def run(
+    request: dict[str, Any], archives: bytes = b"", caller: socket.socket | None = None
+) -> dict[str, Any]:
     """One VM for one command. It is gone when this returns or raises."""
     name = f"run-{uuid.uuid4().hex}"
     deadline = time.monotonic() + request["seconds"] + START_SECONDS
@@ -134,7 +147,9 @@ def run(request: dict[str, Any], caller: socket.socket | None = None) -> dict[st
         stderr=subprocess.PIPE,
     )
     try:
-        output = _exchange(process, json.dumps(request).encode(), deadline, caller)
+        output = _exchange(
+            process, json.dumps(request).encode() + b"\n" + archives, deadline, caller
+        )
     finally:
         _end(process, name)
     return _result(output)
@@ -232,32 +247,56 @@ def _result(output: bytes) -> dict[str, Any]:
     try:
         result = json.loads(output)
         code, texts = result["exit_code"], (result["stdout"], result["stderr"])
+        files = [{"path": f["path"], "text": f["text"]} for f in result["files"]]
+        left_out = result["left_out"]
     except (ValueError, KeyError, TypeError, RecursionError):
         raise Failed("the sandbox gave no valid answer") from None
     if not (code is None or type(code) is int) or not all(type(t) is str for t in texts):
         raise Failed("the sandbox gave no valid answer")
-    return {"exit_code": code, "stdout": texts[0], "stderr": texts[1]}
+    if type(left_out) is not int or not all(type(v) is str for f in files for v in f.values()):
+        raise Failed("the sandbox gave no valid answer")
+    return {
+        "exit_code": code,
+        "stdout": texts[0],
+        "stderr": texts[1],
+        "files": files,
+        "left_out": left_out,
+    }
 
 
-def parse(body: bytes) -> dict[str, Any]:
-    """Raises ValueError. Paths are not checked: they only matter inside the VM."""
+def parse(body: bytes) -> tuple[dict[str, Any], bytes]:
+    """The request and its archives. Raises ValueError.
+
+    Paths are not checked: they only matter inside the VM.
+    """
     try:
-        request = json.loads(body)
+        line, _, content = body.partition(b"\n")
+        request = json.loads(line)
+        archives = [{"name": a["name"], "bytes": a["bytes"]} for a in request.get("archives", [])]
         files = [{"path": f["path"], "text": f["text"]} for f in request["files"]]
         command, seconds = request["command"], request["seconds"]
-    except (KeyError, TypeError, RecursionError):
+    except (KeyError, TypeError, AttributeError, RecursionError):
         raise ValueError("incomplete") from None
     if not all(type(value) is str for f in files for value in f.values()):
         raise ValueError("files must be text")
     if type(command) is not str or type(seconds) is not int or not 1 <= seconds <= MAX_SECONDS:
         raise ValueError("command or seconds")
-    return {"files": files, "command": command, "seconds": seconds}
+    for archive in archives:
+        name, size = archive["name"], archive["bytes"]
+        if type(name) is not str or not ARCHIVE.fullmatch(name):
+            raise ValueError("name of an archive")
+        if type(size) is not int or size < 0:
+            raise ValueError("size of an archive")
+    if len(archives) > MAX_ARCHIVES or sum(a["bytes"] for a in archives) != len(content):
+        raise ValueError("archives")
+    request = {"files": files, "command": command, "seconds": seconds, "archives": archives}
+    return request, content
 
 
 def check_isolation() -> None:
     """A wrong runtime would run agent code on our own kernel, so ask a VM what it sees."""
     command = "cat /proc/sys/kernel/osrelease; ls /sys/class/net"
-    result = run({"files": [], "command": command, "seconds": 10})
+    result = run({"files": [], "command": command, "seconds": 10, "archives": []})
     kernel, *networks = result["stdout"].split() or [""]
     if result["exit_code"] != 0 or not kernel or kernel == platform.release():
         raise Failed("this is not a VM with its own kernel")
@@ -277,14 +316,14 @@ class Handler(BaseHTTPRequestHandler):
         if len(length) > 9 or int(length) > MAX_REQUEST:
             return self._answer(413, {"error": "the request is too large"})
         try:
-            request = parse(self.rfile.read(int(length)))
+            request, archives = parse(self.rfile.read(int(length)))
         except ValueError:
             return self._answer(400, {"error": "the request does not have the right form"})
         if not self.server.places.acquire(blocking=False):
             return self._answer(503, {"error": "every place in the sandbox is taken"})
         begun = time.monotonic()
         try:
-            status, answer = 200, run(request, self.connection)
+            status, answer = 200, run(request, archives, self.connection)
         except Failed as error:
             status, answer = 502, {"error": str(error)}
         finally:

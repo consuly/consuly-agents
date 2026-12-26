@@ -5,13 +5,16 @@ Needs no other programs. Two VMs run at the same time, as in production.
 """
 
 import http.client
+import io
 import json
 import os
 import platform
 import socket
 import subprocess
 import sys
+import tarfile
 import time
+import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,11 +31,17 @@ class Connection(http.client.HTTPConnection):
         self.sock.connect(SOCKET)
 
 
-def send(command: str, seconds: int, files: dict[str, str]) -> Connection:
+def send(
+    command: str, seconds: int, files: dict[str, str], archives: dict[str, bytes] | None = None
+) -> Connection:
     connection = Connection("sandbox")
     given = [{"path": path, "text": text} for path, text in files.items()]
-    body = json.dumps({"files": given, "command": command, "seconds": seconds})
-    connection.request("POST", "/run", body)
+    archives = archives or {}
+    sizes = [{"name": name, "bytes": len(data)} for name, data in archives.items()]
+    request = {"files": given, "command": command, "seconds": seconds, "archives": sizes}
+    connection.request(
+        "POST", "/run", json.dumps(request).encode() + b"\n" + b"".join(archives.values())
+    )
     return connection
 
 
@@ -57,6 +66,65 @@ def works() -> tuple[bool, object]:
     command = "pytest -q -p no:cacheprovider && node a.ts && tsc --version && git --version"
     r = run(command, 40, **{"test_a.py": test, "a.ts": ts})
     return r.get("exit_code") == 0 and "\n42\n" in r["stdout"], r
+
+
+def files_come_back() -> tuple[bool, object]:
+    r = run("echo b > b; ln -s /etc/passwd c; mkfifo d; head -c 5M /dev/zero > e", a="a")
+    texts = {f["path"]: f["text"] for f in r["files"]}
+    return texts == {"a": "a", "b": "b\n"} and r["left_out"] == 3, str(r)[:300]
+
+
+def wheel(name: str, files: dict[str, bytes]) -> dict[str, bytes]:
+    info = f"{name}-1.0.dist-info"
+    files = files | {
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n".encode(),
+        f"{info}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    files[f"{info}/RECORD"] = "".join(f"{path},,\n" for path in files).encode()
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        for path, content in files.items():
+            archive.writestr(path, content)
+    return {f"{name}-1.0-py3-none-any.whl": data.getvalue()}
+
+
+def packages() -> tuple[bool, object]:
+    """As large as allowed, and with a program that runs from their folder only."""
+    big = wheel("big", {"big/__init__.py": b"x = 42", "big/data": os.urandom(95_000_000)})
+    command = (
+        "python -c 'import big; print(big.x)'; cp /bin/true /packages/t && /packages/t && echo ran;"
+        "cp /bin/true /work/t; /work/t; cp /bin/true /tmp/t; /tmp/t; ls /sys/class/net"
+    )
+    begun = time.monotonic()
+    response = send(command, 20, {}, big).getresponse()
+    r = json.loads(response.read())
+    print(f"      packages took {time.monotonic() - begun:.0f}s", flush=True)
+    denied = r.get("stderr", "").count("Permission denied")
+    return r.get("stdout") == "42\nran\nlo\n" and denied == 2, str(r)[:300]
+
+
+def node_packages() -> tuple[bool, object]:
+    """Found by both kinds of import, with their commands, and without their install scripts."""
+    about = {"name": "@s/hi", "version": "1.0.0", "main": "a.js", "bin": {"hi": "cli.js"}}
+    about["scripts"] = {"install": "touch /work/installed"}
+    files = {
+        "package.json": json.dumps(about),
+        "a.js": "module.exports = 42",
+        "cli.js": "#!/usr/bin/env node\nconsole.log('hi', require('./a.js'))",
+    }
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, text in files.items():
+            item = tarfile.TarInfo(f"package/{path}")
+            item.size = len(text)
+            archive.addfile(item, io.BytesIO(text.encode()))
+    command = (
+        "echo 'import x from \"@s/hi\"; console.log(x)' > a.mjs; node a.mjs; "
+        "node -p 'require(\"@s/hi\")'; hi; ls"
+    )
+    response = send(command, 20, {}, {"node_modules/@s/hi": data.getvalue()}).getresponse()
+    r = json.loads(response.read())
+    return r.get("stdout") == "42\n42\nhi 42\na.mjs\nnode_modules\n", str(r)[:300]
 
 
 def own_kernel() -> tuple[bool, object]:
@@ -143,6 +211,9 @@ def caller_leaves() -> tuple[bool, object]:
 
 CASES: list[Callable[[], tuple[bool, object]]] = [
     works,
+    files_come_back,
+    packages,
+    node_packages,
     own_kernel,
     no_network,
     no_host_files,

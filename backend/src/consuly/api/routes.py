@@ -1,6 +1,6 @@
 """The API for people. Every route is behind the password (ADR 0006)."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -214,6 +214,13 @@ async def list_objective_events(
 async def verify_objective(request: Request, id: UUID, expected_head: Head = None) -> Verification:
     """Whether the events and the records are as they were written."""
     return await _services(request).queries.verify(id, expected_head)
+
+
+@router.get("/objectives/{id}/files/{call_id}", operation_id="getStoredFiles")
+async def get_stored_files(request: Request, id: UUID, call_id: UUID) -> Mapping[str, str]:
+    """The files that a tool use left behind, by path. Agents wrote them. A request that waits for
+    approval names the uses it would start from in `start_from`."""
+    return await _services(request).queries.stored_files(id, call_id)
 
 
 @router.get("/approvals", operation_id="listApprovals")

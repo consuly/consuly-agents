@@ -17,12 +17,26 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
-FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS app
 COPY --from=backend /app/venv /app/venv
 COPY --from=frontend /src/build /app/ui
 COPY LICENSE NOTICE /app/
 ENV PATH=/app/venv/bin:$PATH PYTHONUNBUFFERED=1 CONSULY_STATIC_DIR=/app/ui
 WORKDIR /app
+# New volumes take over these owners. Only compose.sandbox.yaml uses them.
+RUN install -d -o 10001 -g 10001 /run/consuly-packages /run/consuly-exit /var/cache/consuly-packages
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "--factory", "consuly.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+
+# Only for the packages of agent code: the same, with npm. See compose.sandbox.yaml.
+FROM app AS downloader
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
+COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
+COPY --from=frontend /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+USER 10001:10001
+
+# The last one is what a build without a target gives.
+FROM app

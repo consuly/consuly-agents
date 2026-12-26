@@ -9,4 +9,49 @@ services:
         target: /run/consuly-sandbox
         read_only: true
         bind: { create_host_path: false }
+      - packages:/run/consuly-packages:ro
     group_add: ["${CONSULY_SANDBOX_GID:?see deploy/sandbox/README.md}"]
+    depends_on:
+      downloader: { condition: service_started }
+
+  # Downloads packages for agent code. It gets no secrets and no network, only these sockets.
+  # See docs/adr/0013-packages.md.
+  downloader:
+    image: consuly-downloader:local
+    command: [uvicorn, --factory, "consuly.adapters.downloads.service:app", --uds, /run/consuly-packages/downloader.sock]
+    network_mode: none
+    volumes:
+      - packages:/run/consuly-packages
+      - exit:/run/consuly-exit:ro
+      - package_cache:/var/cache/consuly-packages
+    depends_on:
+      exit: { condition: service_started }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 200
+    restart: unless-stopped
+
+  # Connects the downloader to PyPI and npm and to nothing else. Apart from the database's network.
+  exit:
+    image: consuly:local
+    command: [python, -m, consuly.adapters.downloads.exit]
+    networks: [outside]
+    volumes:
+      - exit:/run/consuly-exit
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
+    restart: unless-stopped
+
+networks:
+  outside:
+
+volumes:
+  packages:
+  exit:
+  package_cache:
